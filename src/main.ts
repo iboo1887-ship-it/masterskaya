@@ -1,200 +1,180 @@
-import './ui/style.css';
-import { h, slider } from './ui/dom';
-import { View } from './engine/view';
-import { Store, clone, download, fix } from './engine/store';
-import { BODY, CLOTH, FACE, HAIR, SKIN, type Slider } from './creature/template';
-import { PRESETS, addBone, addHead, addTail, byId, copyLimb, duplicate, growth, mirrorVec, pair, preset, randomize, removeBone, restoreLimbs, rotateBone } from './creature/ops';
-import { dirLocal, nearestBone, norm, sub, toLocal, toWorld, dirWorld } from './creature/skeleton';
-import type { Doc, Growth, GrowthKind, Stroke, Tool, V3 } from './creature/types';
-import type { Mode } from './creature/gait';
+import './style.css';
+import { add, dot, hex, len, mul, norm, sub, uid, flip, random, lerp, type V3 } from './math';
+import type { Doc, Hair, Muscle, SkinTool, Stroke } from './doc';
+import { Scene, type Layer } from './scene';
+import { Store, download, fix, fresh, load } from './store';
+import { anchor, copy, dirL, dirW, get, grow, pair, remove, toLocal, toWorld, turn } from './skeleton';
+import { base, exampleArm, facts, mirrored } from './muscle';
+import { plant } from './skin';
+import { btn, color, h, slider } from './ui';
 
-const TABS = { bones: 'Кости', body: 'Тело', face: 'Лицо', sculpt: 'Лепка', growth: 'Отростки', skin: 'Кожа', hair: 'Волосы', cloth: 'Одежда' } as const;
-type Tab = keyof typeof TABS;
-const HINT: Partial<Record<Tab, string>> = {
-  bones: 'Щёлкни по телу или суставу, чтобы выбрать кость. Тяни кружок: меняются длина и направление.',
-  sculpt: 'Води по телу левой кнопкой. Мимо тела вращается камера.',
-  growth: 'Нажми на тело и проведи линию наружу: вырастет отросток. Просто щелчок сделает короткий.',
+type Step = 'bones' | 'muscles' | 'skin' | 'hair' | 'eyes';
+type BoneTool = 'len' | 'turn' | 'thick'; type MusTool = 'add' | 'edit'; type HairTool = 'plant' | 'comb' | 'cut' | 'long' | 'dye' | 'shave';
+const STEPS: [Step, string][] = [['bones', 'Кости'], ['muscles', 'Мышцы'], ['skin', 'Кожа'], ['hair', 'Волосы'], ['eyes', 'Глаза']];
+const SKIN_T: [SkinTool, string][] = [['skin', 'Нарастить'], ['skinDel', 'Снять'], ['draw', 'Утолстить'], ['carve', 'Вдавить'], ['smooth', 'Сгладить'], ['pinch', 'Заострить'], ['grab', 'Тянуть'], ['paint', 'Красить']];
+const HAIR_T: [HairTool, string][] = [['plant', 'Сажать'], ['comb', 'Расчёсывать'], ['cut', 'Стричь'], ['long', 'Отращивать'], ['dye', 'Красить'], ['shave', 'Сбрить']];
+const HINTS: Record<string, string> = {
+  len: 'Потяни <b>кружок на суставе</b>, чтобы удлинить кость. Щелчок выбирает кость.', turn: 'Потяни <b>кружок на суставе</b>, чтобы повернуть кость вместе со всем, что на ней.', thick: 'Веди кость <b>вверх</b>, чтобы стала толще, <b>вниз</b>, чтобы тоньше.',
+  add: 'Нажми на кость и <b>веди к другой кости</b>: вырастет мышца. Каждая линия это один пучок волокон.', edit: 'Щёлкни по мышце. <b>Жёлтые точки</b> переставляют крепления, <b>белая</b> выгибает середину.',
+  skin: 'Води по телу: кожа нарастает под кистью. Едва заметный контур показывает, где её ещё нет.', skinDel: 'Снимает кожу и открывает то, что под ней.', draw: 'Наращивает мягкие ткани: нос, губы, жир, складки.', carve: 'Вдавливает кожу.', smooth: 'Разглаживает неровности.', pinch: 'Собирает кожу в острый край.', grab: 'Захватывает и тянет, как глину.', paint: 'Красит кожу: пятна, губы, татуировки.',
+  plant: 'Сажает корни в кожу. Задержи кисть, чтобы стало гуще.', comb: 'Веди в ту сторону, куда должны лежать волосы.', cut: 'Укорачивает волосы под кистью.', long: 'Удлиняет волосы под кистью.', dye: 'Красит волосы под кистью.', shave: 'Убирает волосы вместе с корнями.', eyes: 'Глаза встают в глазницы черепа и следят за курсором.',
 };
-const TOOLS: [Tool, string][] = [['grab', 'Тянуть'], ['draw', 'Нарастить'], ['carve', 'Вдавить'], ['inflate', 'Надуть'], ['smooth', 'Сгладить'], ['flatten', 'Сплющить'], ['pinch', 'Заострить'], ['scar', 'Шрам']];
-const SKINS = ['#f0c8ab', '#dba27f', '#c98f6b', '#a86f4c', '#7d4e34', '#54331f', '#7c8a63', '#6f87a0', '#a4453c', '#8d7fa3'];
-
-const store = new Store(preset(0));
-let tab: Tab = 'body', tool: Tool = 'grab', mirror = true, radius = 0.05, power = 0.5, paintColor = '#8a2f24', sel = 'uarmL', gsel: string | null = null, mode: Mode = 'idle', kind: GrowthKind = 'horn';
-const small = matchMedia('(max-width: 820px)').matches, FULL = small ? 1.35 : 1, FAST = small ? 2.4 : 1.9;
-const editing = () => tab === 'bones' || tab === 'sculpt' || tab === 'growth' || ((tab === 'skin' || tab === 'hair') && brushOn);
-let brushOn = false;
+const store = new Store((await load()) ?? fresh());
+let step: Step = 'bones', bt: BoneTool = 'len', mt: MusTool = 'add', kt: SkinTool = 'skin', ht: HairTool = 'plant', mirror = true, sel = 'uarmL', msel: string | null = null, radius = 0.045, power = 0.5, see = 1, skinOld = true;
+let paint = '#8f3b34', next = base(), hs = { dens: 0.45, len: 0.04, w: 0.00012, curl: 0.15, color: '#3b2517', lift: 0.45 };
+const on: Record<Layer, boolean> = { bones: true, muscles: true, skin: true, hair: true };
 
 // ---------- разметка ----------
-const canvas = h('canvas'), svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg'), hint = h('div', { class: 'hint' }), panel = h('section', { class: 'panel', 'aria-label': 'Настройки' }), rail = h('nav', { class: 'rail', 'aria-label': 'Разделы' });
-const nameIn = h('input', { 'aria-label': 'Имя персонажа', value: store.doc.name, onchange: () => { store.doc.name = nameIn.value; store.commit(); } });
-const undoB = h('button', { onclick: () => step(false), title: 'Ctrl+Z' }, 'Отменить'), redoB = h('button', { onclick: () => step(true), title: 'Ctrl+Y' }, 'Вернуть');
-const modes = h('div', { class: 'seg', role: 'group', 'aria-label': 'Движение' }), file = h('input', { type: 'file', accept: '.json', hidden: true, onchange: open });
-const presetSel = h('select', { 'aria-label': 'Заготовка', onchange: () => { const i = +presetSel.value; presetSel.value = ''; replace(preset(i)); } }, h('option', { value: '' }, 'Заготовка…'), ...PRESETS.map((p, i) => h('option', { value: String(i) }, p.name)));
-const stage = h('main', { class: 'stage' }, canvas, hint, h('div', { class: 'cams' }, h('button', { onclick: () => view.frame('body') }, 'Всё тело'), h('button', { onclick: () => view.frame('face') }, 'Лицо')));
-stage.insertBefore(svg, hint);
-document.getElementById('app')!.append(
-  h('header', { class: 'top' }, nameIn, presetSel, h('button', { onclick: () => { const d = clone(store.doc); randomize(d); replace(d); } }, 'Случайный'), h('div', { class: 'gap' }), modes, h('div', { class: 'gap' }), undoB, redoB,
-    h('button', { onclick: () => download((store.doc.name || 'существо') + '.json', JSON.stringify(store.doc)) }, 'Сохранить'), h('button', { onclick: () => file.click() }, 'Открыть'), h('button', { onclick: () => download((store.doc.name || 'существо') + '.png', view.shot(), 'image/png') }, 'Снимок'), file),
-  rail, panel, stage);
+const cv = h('canvas'), svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg'); svg.setAttribute('class', 'over');
+const steps = h('div', { class: 'steps', role: 'group', 'aria-label': 'Слои' }), tools = h('div', { class: 'tools', role: 'group', 'aria-label': 'Инструменты' }), panel = h('section', { class: 'panel', 'aria-label': 'Свойства' }), hint = h('div', { class: 'hint' });
+const nm = h('input', { value: store.doc.name, 'aria-label': 'Имя существа', onchange: () => { store.doc.name = nm.value; store.commit(); } }), ub = btn('Отменить', () => back(false), false, false, 'Ctrl+Z'), rb = btn('Вернуть', () => back(true), false, false, 'Ctrl+Y');
+const file = h('input', { type: 'file', accept: '.json', hidden: true, onchange: async () => { const f = file.files?.[0]; file.value = ''; if (f) try { replace(fix(JSON.parse(await f.text()))); } catch { hint.textContent = 'Этот файл не открылся: он не из мастерской или из старой версии.'; } } });
+document.getElementById('app')!.append(cv, svg, h('header', { class: 'top' }, nm, h('div', { class: 'gap' }), steps, h('div', { class: 'gap' }), ub, rb, btn('Сохранить', () => download((store.doc.name || 'существо') + '.json', JSON.stringify(store.doc, (_, v) => (typeof v === 'number' ? +v.toPrecision(5) : v)))), btn('Открыть', () => file.click()), btn('Снимок', () => download((store.doc.name || 'существо') + '.png', view.shot())), file),
+  tools, panel, hint, h('div', { class: 'cams' }, btn('Всё тело', () => view.frame('all')), btn('Ближе к выбранному', () => { const m = store.doc.muscles.find((x) => x.id === msel); view.frame(step === 'muscles' && m ? m.b.b : step === 'eyes' ? 'head' : sel); }), btn('Начать заново', () => { replace(fresh()); hint.innerHTML = 'Чистый скелет. Прошлое существо вернёт кнопка <b>«Отменить»</b>.'; })));
+const view = new Scene(cv); const fit = () => view.size(innerWidth, innerHeight); addEventListener('resize', fit); fit();
 
-const view = new View(canvas);
-new ResizeObserver(() => view.resize(stage.clientWidth, stage.clientHeight)).observe(stage);
-view.resize(stage.clientWidth || 800, stage.clientHeight || 600);
+// ---------- состояние ----------
+const D = () => store.doc, needSkin = () => step === 'skin' || step === 'hair' || D().strokes.length > 0;
+function rebuild(skin = true) { view.build(D()); if (skin) { if (needSkin()) { view.buildSkin(D()); skinOld = false; } else { view.dropSkin(); skinOld = true; } } marks(); }
+function done(skin = true) { store.commit(); if (skin) rebuild(); draw(); }
+function light() { store.commit(); bar(); }
+function replace(d: Doc) { store.doc = d; sel = 'pelvis'; msel = null; nm.value = d.name; store.commit(); rebuild(); draw(); }
+function back(f: boolean) { if (!(f ? store.redo() : store.undo())) return; nm.value = D().name; if (!get(D(), sel)) sel = 'pelvis'; if (!D().muscles.some((m) => m.id === msel)) msel = null; rebuild(); draw(); }
+function bar() { [ub.disabled, rb.disabled] = store.can.map((x) => !x); }
+function marks() { const m = D().muscles.find((x) => x.id === msel); view.select(new Set(step === 'bones' ? pair(D(), sel, mirror) : []), new Set(step === 'muscles' && m ? [m.id, ...(mirror && m.mirror ? [m.mirror] : [])] : [])); for (const k in on) view.layer[k as Layer].visible = on[k as Layer]; view.wake(500, true); view.showGhost(step === 'skin' && on.skin); view.see(see); }
+function go(s: Step) { step = s; if (s === 'skin' || s === 'hair') { on.skin = true; if (s === 'hair') on.hair = true; if (!view.skin || skinOld) { view.buildSkin(D()); skinOld = false; } } if (s === 'bones') on.bones = true; if (s === 'muscles') { on.muscles = on.bones = true; } if (s === 'eyes') view.frame('head'); view.brush(null); marks(); draw(); }
 
-// ---------- пересборка ----------
-let want = 0;
-const rebuild = (q: number) => { want = want ? Math.min(want, q) : q; };
-const flush = () => { if (want) { const q = want; want = 0; view.build(store.doc, q); } };
-const done = () => { store.commit(); rebuild(FULL); bar(); };
-const doneLight = () => { store.commit(); bar(); };
-function replace(d: Doc) { const n = store.doc; store.doc = d; if (n !== d) { sel = 'pelvis'; gsel = null; } nameIn.value = d.name; done(); render(); }
-function step(fwd: boolean) { if (fwd ? store.redo() : store.undo()) { nameIn.value = store.doc.name; if (!byId(store.doc, sel)) sel = 'pelvis'; if (!store.doc.growths.some((g) => g.id === gsel)) gsel = null; rebuild(FULL); bar(); render(); } }
-async function open() { const f = file.files?.[0]; file.value = ''; if (!f) return; try { replace(fix(JSON.parse(await f.text()))); } catch { hint.textContent = 'Не получилось открыть: это не файл существа из мастерской.'; } }
-function bar() { undoB.disabled = !store.canUndo; redoB.disabled = !store.canRedo; }
-function setMode(m: Mode) { mode = m; drawModes(); }
-function drawModes() { const e = editing(); view.mode = e ? 'pose' : mode; modes.replaceChildren(...(['pose', 'idle', 'walk'] as Mode[]).map((m) => h('button', { class: view.mode === m ? 'on' : '', onclick: () => { if (editing()) { brushOn = false; if (['bones', 'sculpt', 'growth'].includes(tab)) tab = 'body'; render(); } setMode(m); } }, { pose: 'Замер', idle: 'Дышит', walk: 'Идёт' }[m]))); }
-
-// ---------- панель ----------
-const group = (gs: [string, Slider[]][], obj: Record<string, number>, light = false) => gs.flatMap(([t, l]) => [h('h2', {}, t), ...l.map((s) => slider(s, obj[s.key], (v) => { obj[s.key] = v; if (light) view.paint(store.doc); else rebuild(FAST); }, light ? doneLight : done))]);
-const color = (key: string, label: string, shape = false) => h('label', { class: 'color' }, h('input', { type: 'color', value: store.doc.colors[key], oninput: (e: any) => { store.doc.colors[key] = e.target.value; shape ? rebuild(FAST) : view.paint(store.doc); }, onchange: done }), label);
-const mirrorBox = () => h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: mirror, onchange: (e: any) => { mirror = e.target.checked; render(); } }), 'Зеркально на обе стороны');
-const brushRows = () => [slider({ key: '', label: 'Размер кисти', min: 0.008, max: 0.2, def: 0.05, unit: 'см' }, radius, (v) => (radius = v), () => {}), slider({ key: '', label: 'Сила', min: 0.05, max: 1, def: 0.5 }, power, (v) => (power = v), () => {})];
-const btn = (t: string, f: () => void, on = false, dis = false) => h('button', { class: on ? 'on' : '', onclick: f, disabled: dis }, t);
-
-function render() {
-  const d = store.doc;
-  rail.replaceChildren(...(Object.keys(TABS) as Tab[]).map((k) => h('button', { class: k === tab ? 'on' : '', 'aria-current': String(k === tab), onclick: () => { const was = tab; tab = k; brushOn = false; if (k === 'face' && was !== 'face') view.frame('face'); else if (was === 'face' && k !== 'sculpt' && k !== 'skin' && k !== 'hair') view.frame('body'); render(); panel.scrollTop = 0; } }, TABS[k])));
-  hint.textContent = HINT[tab] ?? (brushOn ? 'Води кистью по телу. Мимо тела вращается камера.' : 'Тяни мышкой, чтобы вращать. Колёсико приближает.');
-  const out: Node[] = [];
-  if (tab === 'bones') out.push(...bonesPanel(d));
-  if (tab === 'body') out.push(...group(BODY, d.body));
-  if (tab === 'face') out.push(...group(FACE, d.face), color('eye', 'Цвет глаз', true));
-  if (tab === 'sculpt') out.push(h('div', { class: 'grid2' }, ...TOOLS.map(([t, n]) => btn(n, () => { tool = t; render(); }, tool === t))), ...brushRows(), mirrorBox(),
-    h('p', { class: 'keys' }, h('b', {}, 'Shift'), ' сглаживает, ', h('b', {}, 'Ctrl'), ' делает наоборот: вместо наращивания вдавливает. ', h('b', {}, '[ ]'), ' меняют размер.'),
-    h('p', {}, 'Сначала настрой габариты, потом лепи: мазки привязаны к костям и переедут вместе с телом, но мелочи могут немного сместиться.'),
-    btn('Убрать всю лепку', () => { d.strokes = d.strokes.filter((s) => ['paint', 'hairAdd', 'hairDel'].includes(s.tool)); done(); render(); }, false, !d.strokes.length));
-  if (tab === 'growth') out.push(...growthPanel(d));
-  if (tab === 'skin') out.push(h('h2', {}, 'Тон'), h('div', { class: 'sw' }, ...SKINS.map((c) => h('button', { style: `background:${c}`, 'aria-label': 'Тон ' + c, onclick: () => { d.colors.skin = c; done(); render(); } }))), color('skin', 'Свой цвет', true), ...group([['Поверхность', SKIN]], d.skin, true),
-    h('h2', {}, 'Раскраска'), h('div', { class: 'grid2' }, btn(brushOn ? 'Кисть включена' : 'Красить кистью', () => { brushOn = !brushOn; tool = 'paint'; render(); }, brushOn), btn('Стереть краску', () => { d.strokes = d.strokes.filter((s) => s.tool !== 'paint'); done(); render(); })),
-    h('label', { class: 'color' }, h('input', { type: 'color', value: paintColor, oninput: (e: any) => (paintColor = e.target.value) }), 'Цвет кисти: татуировки, пятна, боевая раскраска'), ...(brushOn ? [...brushRows(), mirrorBox()] : []));
-  if (tab === 'hair') out.push(color('hair', 'Волосы, брови, борода'), color('fur', 'Волосы на теле и шерсть'), h('h2', {}, 'Кисть'), h('div', { class: 'grid2' }, ...([['hairAdd', 'Растить'], ['hairDel', 'Брить']] as const).map(([t, n]) => btn(n, () => { brushOn = !(brushOn && tool === t); tool = t; render(); }, brushOn && tool === t))), ...(brushOn ? [...brushRows(), mirrorBox()] : []), ...group(HAIR, d.hair));
-  if (tab === 'cloth') out.push(h('p', {}, 'Базовый костюм растёт от самого тела, поэтому сидит на любой фигуре. Наборы одежды добавим позже.'), color('cloth', 'Цвет ткани'), ...group([['Крой', CLOTH]], d.cloth), h('h2', {}, 'Протезы'), h('p', {}, 'Сделать конечность протезом можно в разделе «Кости».'), color('metal', 'Металл'), color('mana', 'Свечение маны'));
-  panel.replaceChildren(...out); drawModes(); bar(); overlay();
+// ---------- панели ----------
+const EYE = (o: boolean) => { const b = h('span'); b.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>${o ? '' : '<path d="M4 20 20 4"/>'}</svg>`; return b; };
+function draw() {
+  steps.replaceChildren(...STEPS.map(([k, t], i) => h('div', {}, h('button', { class: k === step ? 'on' : '', 'aria-pressed': String(k === step), title: 'Клавиша ' + (i + 1), onclick: () => go(k) }, t), k !== 'eyes' && h('button', { class: 'eye' + (on[k as Layer] ? '' : ' off'), 'aria-label': (on[k as Layer] ? 'Скрыть: ' : 'Показать: ') + t.toLowerCase(), onclick: () => { on[k as Layer] = !on[k as Layer]; marks(); draw(); } }, EYE(on[k as Layer])))));
+  const T: Node[] = [], d = D(), mir = h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: mirror, onchange: (e: any) => { mirror = e.target.checked; marks(); draw(); } }), 'Зеркало');
+  const set = <X extends string>(l: [X, string][], cur: X, f: (x: X) => void) => l.map(([k, t]) => btn(t, () => { f(k); draw(); }, k === cur));
+  if (step === 'bones') T.push(...set([['len', 'Длина'], ['turn', 'Поворот'], ['thick', 'Толщина']] as [BoneTool, string][], bt, (x) => (bt = x)));
+  if (step === 'muscles') T.push(...set([['add', 'Новая мышца'], ['edit', 'Править']] as [MusTool, string][], mt, (x) => { mt = x; if (x === 'add') msel = null; marks(); }));
+  if (step === 'skin') T.push(...set(SKIN_T, kt, (x) => (kt = x))); if (step === 'hair') T.push(...set(HAIR_T, ht, (x) => (ht = x)));
+  if (step !== 'eyes') T.push(h('hr'), mir); tools.style.display = step === 'eyes' ? 'none' : ''; tools.replaceChildren(...T);
+  hint.innerHTML = HINTS[{ bones: bt, muscles: mt, skin: kt, hair: ht, eyes: 'eyes' }[step]]; if (step === 'hair' && !d.strokes.some((s) => s.tool === 'skin')) hint.innerHTML = 'Волосы растут из кожи. Сначала нарасти её в разделе <b>«Кожа»</b>.';
+  panel.replaceChildren(...{ bones: pBones, muscles: pMuscles, skin: pSkin, hair: pHair, eyes: pEyes }[step](d)); bar(); overlay();
+}
+const brushUi = () => [slider('Размер кисти', radius, 0.006, 0.2, 'cm', (v) => (radius = v), undefined, 0.045, 2), slider('Сила', power, 0.05, 1, '%', (v) => (power = v), undefined, 0.5)];
+function pBones(d: Doc): Node[] {
+  const b = get(d, sel) ?? d.bones[0], ids = pair(d, b.id, mirror), each = (f: (x: typeof b) => void) => { ids.forEach((i) => f(get(d, i)!)); view.build(d); marks(); hideSkin(); }, core = ['pelvis', 'spine', 'chest'].includes(b.tag), last = (b.tag === 'neck' || b.tag === 'head') && d.bones.filter((x) => x.tag === 'head').length < 2;
+  const tall = Math.max(...view.rs.map((r) => Math.max(r.a[1], r.b[1] + (r.tag === 'head' ? 0.01 : 0))));
+  return [h('h2', {}, b.name), slider('Длина', b.len, 0.01, Math.max(0.7, b.len), 'cm', (v) => each((x) => (x.len = v)), done, b.len, 1.6), slider('Толщина', b.thick, 0.4, 2.5, 'x', (v) => each((x) => (x.thick = v)), done, 1),
+    h('div', { class: 'two' }, btn('Копия', () => { sel = copy(d, b.tag === 'head' ? b.parent! : b.id, mirror); done(); }, false, core), btn('Убрать', () => { const p = b.parent!; remove(d, b.id, mirror); sel = p; msel = null; done(); }, false, core || last)), h('div', { class: 'two' }, btn('Новая кость', () => { sel = grow(d, b.id, mirror); done(); }), btn('Хвост', () => { let i = grow(d, 'pelvis', false); sel = i; for (let k = 0; k < 5; k++) { i = grow(d, i, false); const x = get(d, i)!; x.dir = norm(add(x.dir, [0, k < 2 ? -0.35 : 0.42, 0])); } done(); })),
+    h('dl', { class: 'facts' }, h('dt', {}, 'Рост скелета'), h('dd', {}, tall.toFixed(2) + ' м'), h('dt', {}, 'Костей в наборе'), h('dd', {}, String(d.bones.length))), h('p', {}, 'Лишняя пара рук: выбери «Ключица и лопатка» и нажми «Копия». Мышцы скопируются вместе с рукой.')];
+}
+function pMuscles(d: Doc): Node[] {
+  const m = d.muscles.find((x) => x.id === msel), two = () => (m ? d.muscles.filter((x) => x.id === m.id || (mirror && x.id === m.mirror)) : []), t: any = m ?? next;
+  const s = (k: 'r' | 'flat' | 'wa' | 'wb' | 'tendon' | 'peak' | 'dens' | 'twist', l: string, a: number, b: number, f: 'cm' | '%' | 'x', def: number, c = 1) => slider(l, t[k], a, b, f, (v) => { if (m) { two().forEach((x) => (x[k] = k === 'twist' && x.id !== m.id ? -v : v)); view.buildMuscles(d, new Set(two().map((x) => x.id))); marks(); hideSkin(); fact(); } else (next as any)[k] = v; }, m ? done : undefined, def, c);
+  const dl = h('dl', { class: 'facts' }), fact = () => { const P = m && view.paths.get(m.id); if (!m || !P) return; const f = facts(m, P), row = (a: string, b: string, bad = false) => [h('dt', {}, a), h('dd', { class: bad ? 'bad' : '' }, b)]; dl.replaceChildren(...row('Длина', (f.length * 100).toFixed(1) + ' см'), ...row('Сечение', f.area.toFixed(1) + ' см²'), ...row('Волокон, примерно', Math.round(f.fibers / 1000).toLocaleString('ru') + ' тыс.'), ...row('Тяга', f.force < 1000 ? Math.round(f.force) + ' Н' : (f.force / 1000).toFixed(1) + ' кН'), ...row('Запас сухожилия', f.safe < 1 ? 'порвётся' : '×' + f.safe.toFixed(1), f.safe < 1.5)); }; fact();
+  return [...(m ? [h('input', { class: 'name', value: m.name, 'aria-label': 'Название мышцы', onchange: (e: any) => { two().forEach((x) => (x.name = e.target.value)); light(); } }), dl] : [h('h2', {}, 'Какой будет новая мышца')]),
+    s('r', 'Толщина', 0.003, 0.06, 'cm', 0.018, 1.5), s('dens', 'Плотность волокон', 0.5, 5, 'x', 1), s('flat', 'Плоская', 0, 1, '%', 0.15), s('tendon', 'Сухожилия', 0, 1, '%', 0.3), s('peak', 'Где толще', 0.2, 0.8, '%', 0.5), s('wa', 'Ширина начала', 0.002, 0.08, 'cm', 0.004, 1.5), s('wb', 'Ширина конца', 0.002, 0.08, 'cm', 0.004, 1.5), s('twist', 'Скрученность', -1, 1, '%', 0),
+    color('Цвет мяса', t.color, (v) => { if (m) { two().forEach((x) => (x.color = v)); view.buildMuscles(d, new Set(two().map((x) => x.id))); marks(); } else next.color = v; }, m ? light : undefined),
+    ...(m ? [h('div', { class: 'two' }, btn('Пучок рядом', () => { const R = view.rs[view.by.get(m.a.b)!], P = view.paths.get(m.id)!, i = 12, T = norm(sub(P.p[i + 1], P.p[i - 1])), S = norm([T[1] * P.n[i][2] - T[2] * P.n[i][1], T[2] * P.n[i][0] - T[0] * P.n[i][2], T[0] * P.n[i][1] - T[1] * P.n[i][0]]), c: Muscle = structuredClone(m); c.id = uid(); delete c.mirror; const k = m.r * 1.3; for (const e of [c.a, c.b]) { const Q = view.rs[view.by.get(e.b)!]; e.p = toLocal(Q, add(toWorld(Q, e.p), S, k * 0.45)); } c.bow = add(c.bow, dirL(R, S), k * 0.8); put(c); }), btn('Убрать', () => { const z = new Set(two().map((x) => x.id)); d.muscles = d.muscles.filter((x) => !z.has(x.id)); msel = null; done(); }))] : []),
+    ...(d.muscles.length ? [h('h2', {}, 'Все мышцы'), h('div', { class: 'list' }, ...d.muscles.filter((x) => !(x.mirror && d.muscles.findIndex((y) => y.id === x.mirror) < d.muscles.indexOf(x) && d.muscles.some((y) => y.id === x.mirror))).map((x) => btn(x.name, () => { msel = x.id; mt = 'edit'; marks(); draw(); }, x.id === msel || x.mirror === msel)))] : [h('p', {}, 'Пока ни одной мышцы. Хочешь посмотреть, как это выглядит, открой пример: руки, плечи и грудь собраны этими же инструментами.'), btn('Показать пример', () => { exampleArm(d, view.rs, view.by); mt = 'edit'; msel = d.muscles[6].id; done(); view.frame('uarmL'); })])];
+}
+const SKINS = ['#f0c8ab', '#dba27f', '#c98f6b', '#a86f4c', '#7d4e34', '#54331f', '#7c8a63', '#6f87a0', '#a4453c', '#8d7fa3'];
+function pSkin(d: Doc): Node[] {
+  const s = (k: string, l: string) => slider(l, d.skin[k], 0, 1, '%', (v) => { d.skin[k] = v; view.look2(d); }, light, 0), tone = (c: string) => { d.colors.skin = c; done(); };
+  return [h('h2', {}, 'Кисть'), ...brushUi(), ...(kt === 'paint' ? [color('Цвет краски', paint, (v) => (paint = v))] : []), h('h2', {}, 'Какая кожа'), h('div', { class: 'sw' }, ...SKINS.map((c) => h('button', { style: `background:${c}`, class: d.colors.skin === c ? 'on' : '', 'aria-label': 'Тон ' + c, onclick: () => tone(c) }))), color('Свой тон', d.colors.skin, () => {}, undefined), slider('Толщина кожи и жира', d.skin.thick, 0.0015, 0.03, 'mm', (v) => (d.skin.thick = v), done, 0.0045, 1.6), s('pores', 'Поры'), s('gloss', 'Влажный блеск'), s('veins', 'Вены'), s('wrinkles', 'Морщины'), s('freckles', 'Веснушки'), s('scales', 'Чешуя'), h('h2', {}, 'Посмотреть сквозь кожу'), slider('Видимость кожи', see, 0.1, 1, '%', (v) => { see = v; view.see(v); }, undefined, 1), h('p', {}, `Покрыто кожей: ${view.skin ? Math.round(view.skin.covered() * 100) : 0}%`)].map((e) => { if (e instanceof HTMLLabelElement && e.textContent === 'Свой тон') e.firstElementChild!.addEventListener('change', (v: any) => tone(v.target.value)); return e; });
+}
+function pHair(d: Doc): Node[] {
+  const w = (k: 'fall' | 'shine', l: string) => slider(l, d.hair[k], 0, 1, '%', (v) => { d.hair[k] = v; view.look2(d); }, light, 0.5);
+  return [h('h2', {}, 'Кисть'), ...brushUi(), h('h2', {}, 'Какой волос сажать'), slider('Длина', hs.len, 0.002, 0.7, 'cm', (v) => (hs.len = v), undefined, 0.04, 2.6), slider('Толщина', hs.w, 0.00005, 0.0012, 'mm', (v) => (hs.w = v), undefined, 0.00012, 2), slider('Густота', hs.dens, 0.05, 1, '%', (v) => (hs.dens = v), undefined, 0.45), slider('Завиток', hs.curl, 0, 1, '%', (v) => (hs.curl = v), undefined, 0.15), slider('Торчит', hs.lift, 0, 1, '%', (v) => (hs.lift = v), undefined, 0.45), color('Цвет', hs.color, (v) => (hs.color = v)), h('h2', {}, 'Все волосы'), w('fall', 'Тяжесть'), w('shine', 'Блеск'), h('p', {}, `Посажено: ${d.hairs.length.toLocaleString('ru')}`)];
+}
+function pEyes(d: Doc): Node[] {
+  const e = d.eyes, s = (k: string, l: string, a: number, b: number, def: number) => slider(l, e[k], a, b, '%', (v) => { e[k] = v; view.buildEyes(d); }, done, def);
+  return [h('h2', {}, 'Глаза'), btn(e.on ? 'Убрать глаза' : 'Вставить глаза', () => { e.on = e.on ? 0 : 1; done(); }, !e.on), ...(e.on ? [h('p', {}), color('Радужка', d.colors.eye, (v) => { d.colors.eye = v; view.buildEyes(d); }, light), s('size', 'Размер', 0.7, 1.35, 1), s('slit', 'Вертикальный зрачок', 0, 1, 0), s('glow', 'Свечение', 0, 1, 0), s('tilt', 'Наклон разреза', -1, 1, 0)] : [h('p', {}), h('p', {}, 'Если кожа на лице уже есть, под глаза в ней сам появится разрез.')])];
 }
 
-function bonesPanel(d: Doc): Node[] {
-  const b = byId(d, sel) ?? d.bones[0], ids = pair(d, b.id, mirror), each = (f: (x: typeof b) => void) => ids.forEach((i) => f(byId(d, i)!));
-  const s = (label: string, get: number, min: number, max: number, set: (v: number) => void, unit = 'см') => slider({ key: '', label, min, max, def: get, unit }, get, (v) => { set(v); rebuild(FAST); }, done);
-  const r0 = Math.max(...b.r), fixed = ['pelvis', 'spine', 'chest'].includes(b.tag), limb = !fixed && b.tag !== 'neck' && b.tag !== 'head';
-  const turn = (axis: 0 | 2, a: number) => { each((x) => { const c = Math.cos(a), q = Math.sin(a) * (axis === 2 && x.side < 0 ? -1 : 1), v = x.dir, t: V3 = axis === 0 ? [v[0], v[1] * c - v[2] * q, v[1] * q + v[2] * c] : [v[0] * c - v[1] * q, v[0] * q + v[1] * c, v[2]]; rotateBone(d, x.id, v, t); }); done(); };
-  return [
-    h('h2', {}, b.name), mirrorBox(),
-    s('Длина', b.len, 0.01, Math.max(0.6, b.len * 1.5), (v) => each((x) => (x.len = v))),
-    s('Толщина', r0, 0.004, Math.max(0.12, r0 * 2), (v) => { const k = v / Math.max(...b.r); each((x) => (x.r = [x.r[0] * k, x.r[1] * k, x.r[2] * k])); }),
-    s('Ширина', b.w, 0.4, 2.2, (v) => each((x) => (x.w = v)), ''), s('Глубина', b.d, 0.4, 2.2, (v) => each((x) => (x.d = v)), ''),
-    h('div', { class: 'grid2' }, btn('Вперёд', () => turn(0, -0.12), false, !b.parent), btn('Назад', () => turn(0, 0.12), false, !b.parent), btn('Наружу', () => turn(2, 0.12), false, !b.parent), btn('Внутрь', () => turn(2, -0.12), false, !b.parent)),
-    h('div', { class: 'grid2' },
-      btn('Убрать', () => { const p = b.parent!; removeBone(d, b.id, mirror); sel = p; done(); render(); }, false, fixed || (b.tag === 'head' || b.tag === 'neck') && d.bones.filter((x) => x.tag === 'head').length < 2),
-      btn('Копия', () => { sel = duplicate(d, b.id, mirror); done(); render(); }, false, fixed),
-      btn('Добавить кость', () => { sel = addBone(d, b.id, mirror); done(); render(); }),
-      btn(b.metal ? 'Снова живая' : 'Протез', () => { const on = !b.metal, set = (id: string) => { const x = byId(d, id)!; x.metal = on; d.bones.filter((c) => c.parent === id).forEach((c) => set(c.id)); }; ids.forEach(set); done(); render(); }, false, !limb)),
-    h('h2', {}, 'Добавить целиком'),
-    h('div', { class: 'grid2' },
-      btn('Пара рук', () => { const c = d.bones.filter((x) => x.tag === 'clav' && x.side > 0).pop(); if (c) { const k = d.bones.filter((x) => x.tag === 'clav' && x.side > 0).length; sel = copyLimb(d, c.id, true, (n) => { n.at = Math.max(0, n.at - 0.42 / k); }); done(); render(); } }, false, !d.bones.some((x) => x.tag === 'clav' && x.side > 0)),
-      btn('Пара ног', () => { const c = d.bones.find((x) => x.tag === 'thigh' && x.side > 0); if (c) { const k = d.bones.filter((x) => x.tag === 'thigh' && x.side > 0).length; sel = copyLimb(d, c.id, true, (n) => { n.off[2] -= 0.17 * k; }); done(); render(); } }, false, !d.bones.some((x) => x.tag === 'thigh' && x.side > 0)),
-      btn('Хвост', () => { sel = addTail(d); done(); render(); }), btn('Голова', () => { sel = addHead(d); done(); render(); })),
-    btn('Вернуть обычный скелет', () => { restoreLimbs(d); sel = 'pelvis'; done(); render(); }),
-  ];
+// ---------- мышь, перо, касания ----------
+type Drag = { t: 'bone'; id: string; p: V3; go: boolean; y: number; k: number } | { t: 'new'; m: Muscle; q: Muscle | null } | { t: 'end'; which: 'a' | 'b' | 'mid'; p: V3 } | { t: 'skin'; use: SkinTool; a: Stroke; b: Stroke | null; p: V3; n: V3; x: number; y: number } | { t: 'hair'; p: V3; n: V3; x: number; y: number; ch: boolean };
+let drag: Drag | null = null, down: { x: number; y: number } | null = null, timer = 0; const rnd = random(Date.now() % 1e6 + 1);
+const hideSkin = () => { if (view.skin && !skinOld) { skinOld = true; view.layer.skin.visible = view.layer.hair.visible = false; } };
+const M = () => D().muscles.find((m) => m.id === msel);
+const near = (x: number, y: number, p: V3, r: number) => { const s = view.screen(p); return Math.hypot(s.x - x, s.y - y) < r; };
+function joint(x: number, y: number) { let b: string | null = null, m = 14; for (const R of view.rs) { const s = view.screen(R.b), d = Math.hypot(s.x - x, s.y - y) - (R.id === sel ? 6 : 0); if (d < m) { m = d; b = R.id; } } return b; }
+/** Точка на кости под курсором. Мимо кости берётся ближайшая на экране. */
+function onBone(x: number, y: number, max = 60): { id: string; p: V3 } | null {
+  const k = view.hit(x, y, 'bones'); if (k) return { id: k.id, p: k.p }; let b: { id: string; p: V3 } | null = null, m = max; for (const R of view.rs) for (let i = 0; i <= 6; i++) { const p = lerp(R.a, R.b, i / 6), s = view.screen(p), d = Math.hypot(s.x - x, s.y - y); if (d < m) { m = d; b = { id: R.id, p }; } } return b;
 }
+const at = (id: string, p: V3) => anchor(view.rs[view.by.get(id)!], p);
+function put(m: Muscle) { const d = D(), q = mirror ? mirrored(m, d, view.rs, view.by) : null; if (q) m.mirror = q.id; m.name = m.name === 'Мышца' ? 'Мышца ' + (d.muscles.filter((x) => /^Мышца \d/.test(x.name) && !x.mirror?.length).length + Math.ceil(d.muscles.length / 2) + 1) : m.name; if (q) q.name = m.name; d.muscles.push(m, ...(q ? [q] : [])); msel = m.id; done(); }
+function sync(m: Muscle) { const o = m.mirror && mirror ? D().muscles.find((x) => x.id === m.mirror) : null; if (!o) return [m.id]; const q = mirrored(m, D(), view.rs, view.by); if (q) { o.a = q.a; o.b = q.b; o.bow = q.bow; } return [m.id, o.id]; }
 
-const KINDS: [GrowthKind, string, Partial<Growth>][] = [['horn', 'Рог', { r: 0.018, sharp: 0.85, rings: 0.5, color: '#4a4038' }], ['spike', 'Шип', { r: 0.013, sharp: 1, rings: 0, color: '#5b5148' }], ['tentacle', 'Щупальце', { r: 0.02, sharp: 0.7, rings: 0.15, color: '#7a3f4a' }], ['crystal', 'Кристалл', { r: 0.014, sharp: 1, rings: 0, color: '#2fd0bd' }]];
-function growthPanel(d: Doc): Node[] {
-  const g = d.growths.find((x) => x.id === gsel), both = () => d.growths.filter((x) => x.id === gsel || (mirror && g?.mirror === x.id));
-  const upd = () => view.buildGrowths(d), s = (key: 'len' | 'r' | 'sharp' | 'bend' | 'twist' | 'rings', label: string, min: number, max: number, unit?: string) => slider({ key, label, min, max, def: key === 'len' ? 1 : 0, unit }, g![key], (v) => { both().forEach((x) => (x[key] = v * (key === 'twist' && x.id !== gsel ? -1 : 1))); upd(); }, doneLight);
-  return [
-    h('h2', {}, 'Что растить'), h('div', { class: 'grid2' }, ...KINDS.map(([k, n]) => btn(n, () => { kind = k; render(); }, kind === k))), mirrorBox(),
-    ...(g ? [h('h2', {}, 'Выбранный: ' + KINDS.find((k) => k[0] === g.kind)![1].toLowerCase()), s('len', 'Длина', 0.2, 4), s('r', 'Толщина', 0.003, 0.08, 'см'), s('sharp', 'Острота', 0, 1), s('bend', 'Изгиб', -1, 1), s('twist', 'Закрутка', -1, 1), s('rings', 'Кольца', 0, 1),
-      h('label', { class: 'color' }, h('input', { type: 'color', value: g.color, oninput: (e: any) => { both().forEach((x) => (x.color = e.target.value)); upd(); }, onchange: doneLight }), 'Цвет'),
-      h('div', { class: 'grid2' }, btn('Убрать', () => { const z = new Set(both().map((x) => x.id)); d.growths = d.growths.filter((x) => !z.has(x.id)); gsel = null; upd(); doneLight(); render(); }), btn('Снять выбор', () => { gsel = null; render(); }))]
-      : [h('p', {}, 'Щёлкни по готовому отростку, чтобы изменить его.')]),
-    h('p', {}, `Отростков: ${d.growths.length}`),
-  ];
-}
-
-// ---------- мышь и касания ----------
-type Drag = { t: 'bone'; id: string; joint: V3; moved: boolean } | { t: 'brush'; st: Stroke; mst: Stroke | null; last: V3; n: V3; x: number; y: number; use: Tool } | { t: 'grow'; p: V3; n: V3; bone: number; path: V3[]; px: string };
-let drag: Drag | null = null, down: { x: number; y: number } | null = null;
-
-const brushes = () => tab === 'sculpt' || brushOn;
-function jointAt(x: number, y: number): string | null { let best: string | null = null, bd = 13; for (const R of view.body.rest) { const s = view.screen(R.b), k = Math.hypot(s.x - x, s.y - y) - (R.id === sel ? 5 : 0); if (k < bd) { bd = k; best = R.id; } } return best; }
-function hover(e: PointerEvent) { if (!brushes() || e.pointerType === 'touch') { view.brush(null); return; } const { o, d } = view.ray(e.clientX, e.clientY), k = view.body.pick(o, d); view.brush(k?.p ?? null, radius); }
-
-canvas.addEventListener('pointerdown', (e) => {
-  if (e.button !== 0 || drag || !e.isPrimary) return;
-  flush(); down = { x: e.clientX, y: e.clientY };
-  const { o, d } = view.ray(e.clientX, e.clientY);
-  if (tab === 'bones') { const j = jointAt(e.clientX, e.clientY); if (j) { sel = j; const R = view.body.rest[view.body.bone.get(j)!]; drag = { t: 'bone', id: j, joint: R.b, moved: false }; render(); } }
-  else if (brushes()) {
-    const k = view.body.pick(o, d); if (!k) return;
-    let use = tool; if (tab === 'sculpt') { if (e.shiftKey) use = 'smooth'; else if (e.ctrlKey || e.metaKey) use = tool === 'carve' ? 'draw' : tool === 'draw' ? 'carve' : tool; }
-    const mk = (): Stroke => ({ tool: use, stamps: [], ...(use === 'paint' ? { color: paintColor } : {}) });
-    drag = { t: 'brush', st: mk(), mst: mirror ? mk() : null, last: k.p, n: k.n, x: e.clientX, y: e.clientY, use }; if (use !== 'grab') stampAt(k.p, k.n);
-  } else if (tab === 'growth') { if (!hitGrowth(e)) { const k = view.body.pick(o, d); if (k) drag = { t: 'grow', p: k.p, n: k.n, bone: nearestBone(view.body.rest, k.p), path: [], px: `${e.offsetX},${e.offsetY}` }; } else down = null; }
-  if (drag) { view.controls.enabled = false; canvas.setPointerCapture(e.pointerId); }
+cv.addEventListener('pointerdown', (e) => {
+  if (e.button !== 0 || drag || !e.isPrimary) return; const x = e.clientX, y = e.clientY; down = { x, y };
+  if (step === 'bones') { let j = bt === 'thick' ? view.hit(x, y, 'bones')?.id ?? null : joint(x, y); if (j) { sel = j; const R = view.rs[view.by.get(j)!]; drag = { t: 'bone', id: j, p: R.b, go: false, y, k: get(D(), j)!.thick }; marks(); draw(); } }
+  else if (step === 'muscles') {
+    const m = M(), P = m && view.paths.get(m.id);
+    if (mt === 'edit' && m && P) for (const [w, p] of [['mid', P.p[12]], ['a', P.p[0]], ['b', P.p[24]]] as ['a' | 'b' | 'mid', V3][]) if (near(x, y, p, 14)) { drag = { t: 'end', which: w, p }; break; }
+    if (!drag && mt === 'add') { const k = view.hit(x, y, 'bones'); if (k) { const s = at(k.id, k.p); drag = { t: 'new', m: { ...structuredClone(next), id: 'new', a: s, b: { ...s, p: [...s.p] } }, q: null }; } }
+  } else if (step === 'skin' && view.skin) { const { o, d } = view.ray(x, y), k = view.skin.pick(o, d); if (k) { let use = kt; if (e.shiftKey && !['skin', 'skinDel', 'paint'].includes(kt)) use = 'smooth'; if (e.ctrlKey || e.metaKey) use = ({ skin: 'skinDel', skinDel: 'skin', draw: 'carve', carve: 'draw' } as any)[kt] ?? kt; const mk = (): Stroke => ({ tool: use, stamps: [], ...(use === 'paint' ? { color: paint } : {}) }); drag = { t: 'skin', use, a: mk(), b: mirror ? mk() : null, p: k.p, n: k.n, x, y }; if (use !== 'grab') dab(k.p, k.n); } }
+  else if (step === 'hair' && view.skin) { const { o, d } = view.ray(x, y), k = view.skin.pick(o, d, false); if (k) { drag = { t: 'hair', p: k.p, n: k.n, x, y, ch: false }; if (ht !== 'comb') { strand(k.p, k.n, [0, 0, 0]); clearInterval(timer); timer = window.setInterval(() => { if (drag?.t === 'hair') strand(drag.p, drag.n, [0, 0, 0]); }, 110); } } }
+  if (drag) { view.ctl.enabled = false; cv.setPointerCapture(e.pointerId); }
 }, true);
-function hitGrowth(e: PointerEvent) { const { r } = view.ray(e.clientX, e.clientY), b = view.ray(e.clientX, e.clientY), hit = r.intersectObjects(view.growths.map((g) => g.mesh), false)[0], sk = view.body.pick(b.o, b.d); if (!hit || (sk && sk.dist < hit.distance - 0.01)) return false; gsel = hit.object.userData.growth; render(); return true; }
 
-function stampAt(p: V3, n: V3, v?: V3) {
-  const D = drag as Extract<Drag, { t: 'brush' }>, B = view.body, H = store.doc.body.height / 1.75, a = B.makeStamp(p, n, radius, power, v);
-  D.st.stamps.push(a); B.apply(D.st, D.st.stamps.length - 1, D.st.stamps.length);
-  if (D.mst) { const m = B.mirrorStamp(a), mid = Math.abs(p[0]) < radius * H * 0.25; if (m && !(mid && D.use !== 'grab')) { D.mst.stamps.push(m); B.apply(D.mst, D.mst.stamps.length - 1, D.mst.stamps.length); } }
-  view.touched(D.use === 'paint' ? 'color' : D.use === 'hairAdd' || D.use === 'hairDel' ? 'hair' : 'shape'); if (D.use === 'scar') view.touched('hair');
+function dab(p: V3, n: V3, v?: V3) {
+  const g = drag as Extract<Drag, { t: 'skin' }>, s = view.skin!, a = s.stamp(p, n, radius, power, v); g.a.stamps.push(a); s.apply(g.a, g.a.stamps.length - 1, g.a.stamps.length);
+  if (g.b) { const m = s.flip(a); if (m && (g.use === 'grab' || g.use.startsWith('skin') || Math.abs(p[0]) > radius * 0.25)) { g.b.stamps.push(m); s.apply(g.b, g.b.stamps.length - 1, g.b.stamps.length); } }
+  if (g.use === 'skin' || g.use === 'skinDel') view.touch('mask'); else if (g.use === 'paint') view.touch('color'); else view.touch('position', 'normal');
 }
-canvas.addEventListener('pointermove', (e) => {
-  if (!e.isPrimary) return; if (!drag) { hover(e); return; }
+function strand(p: V3, n: V3, mv: V3) {
+  const g = drag as Extract<Drag, { t: 'hair' }>, d = D(), s = view.skin!, spots: [V3, V3, V3][] = [[p, n, mv]]; if (mirror && Math.abs(p[0]) > radius * 0.3) spots.push([flip(p), flip(n), flip(mv)]);
+  for (const [c, m, v] of spots) {
+    if (ht === 'plant') { const neu = plant(s, c, m, radius, hs, view.hairsNear(c, radius).map((i) => d.hairs[i]), rnd); if (neu.length) { d.hairs.push(...neu); g.ch = true; } continue; }
+    const hit = view.hairsNear(c, radius); if (!hit.length) continue; g.ch = true;
+    if (ht === 'shave') { const z = new Set(hit); d.hairs = d.hairs.filter((_, i) => !z.has(i)); view.buildHair(d); continue; }
+    for (const i of hit) { const q = d.hairs[i], R = view.rs[view.by.get(q.b)!]; let w: Hair = q, dir: V3 | null = null;
+      if (ht === 'comb') { let u = dirW(R, q.d); const L = len(v) || 1; u = norm(add(norm(u), v, (0.35 + power) / L * Math.min(1, L / 0.004))); const i2 = s.snap(toWorld(R, q.p)), nn = i2 >= 0 ? s.nrm(i2) : m, k = dot(u, nn); if (k < 0.16) u = norm(add(u, nn, 0.16 - k)); dir = u; w = { ...q, d: dirL(R, u) }; }
+      if (ht === 'cut') w = { ...q, l: Math.max(0.0015, q.l * (1 - 0.12 * power)) }; if (ht === 'long') w = { ...q, l: Math.min(0.9, q.l * (1 + 0.1 * power) + 0.0004) }; if (ht === 'dye') w = { ...q, k: hs.color };
+      d.hairs[i] = w; view.setHair(i, dir, w.l, hex(w.k)); }
+  }
+  if (ht === 'plant' && g.ch) view.buildHair(d);
+}
+cv.addEventListener('pointermove', (e) => {
+  if (!e.isPrimary) return; const x = e.clientX, y = e.clientY, d = D();
+  if (!drag) { if ((step === 'skin' || step === 'hair') && view.skin && e.pointerType !== 'touch') { const { o, d: dd } = view.ray(x, y); view.brush(view.skin.pick(o, dd, step === 'skin')?.p ?? null, radius); } return; }
   if (drag.t === 'bone') {
-    const R = view.body.rest[view.body.bone.get(drag.id)!]; if (!drag.moved && down && Math.hypot(e.clientX - down.x, e.clientY - down.y) < 4) return; drag.moved = true;
-    const to = view.onPlane(e.clientX, e.clientY, drag.joint), v = sub(to, R.a), L = Math.max(0.012, Math.hypot(...v)), d = store.doc, b = byId(d, drag.id)!; drag.joint = to;
-    const k = L / R.len, keep = !b.parent; for (const id of pair(d, drag.id, mirror)) { const x = byId(d, id)!; x.len = Math.min(1.6, x.len * k); if (!keep) rotateBone(d, id, id === drag.id ? R.Y : mirrorVec(R.Y), id === drag.id ? v : mirrorVec(v)); }
-    view.build(d, FAST);
-  } else if (drag.t === 'brush') {
-    if (drag.use === 'grab') { const to = view.onPlane(e.clientX, e.clientY, drag.last), v = sub(to, drag.last); if (Math.hypot(...v) < 1e-5) return; stampAt(drag.last, drag.n, [v[0] * power * 1.4, v[1] * power * 1.4, v[2] * power * 1.4]); drag.last = to; view.brush(to, radius); return; }
-    const gap = radius * 0.25, D = Math.hypot(e.clientX - drag.x, e.clientY - drag.y), steps = Math.min(12, Math.max(1, Math.ceil(D / 6)));
-    for (let i = 1; i <= steps; i++) { const { o, d } = view.ray(drag.x + (e.clientX - drag.x) * i / steps, drag.y + (e.clientY - drag.y) * i / steps), k = view.body.pick(o, d); if (!k || Math.hypot(...sub(k.p, drag.last)) < gap) continue; stampAt(k.p, k.n); drag.last = k.p; view.brush(k.p, radius); }
-    drag.x = e.clientX; drag.y = e.clientY;
-  } else { const p = view.onPlane(e.clientX, e.clientY, drag.p), l = drag.path[drag.path.length - 1] ?? drag.p; if (Math.hypot(...sub(p, l)) > 0.012) { drag.path.push(p); drag.px += ` ${e.offsetX},${e.offsetY}`; overlay(); } }
+    if (!drag.go && down && Math.hypot(x - down.x, y - down.y) < 4) return; drag.go = true; const R = view.rs[view.by.get(drag.id)!], id = drag.id, ids = pair(d, id, mirror); hideSkin();
+    if (bt === 'thick') { const v = Math.min(2.5, Math.max(0.4, drag.k * Math.exp((drag.y - y) / 160))); ids.forEach((i) => (get(d, i)!.thick = v)); }
+    else { const to = view.plane(x, y, drag.p), v = sub(to, R.a); if (bt === 'len') { const s0 = view.screen(R.a), s1 = view.screen(R.b), L2 = (s1.x - s0.x) ** 2 + (s1.y - s0.y) ** 2, t = L2 > 400 ? ((x - s0.x) * (s1.x - s0.x) + (y - s0.y) * (s1.y - s0.y)) / L2 : dot(v, R.Y) / R.len; const l = Math.min(1.5, Math.max(0.01, R.len * Math.max(0.05, t))); ids.forEach((i) => (get(d, i)!.len = l)); } else if (get(d, drag.id)!.parent) { ids.forEach((i) => turn(d, i, i === id ? R.Y : flip(R.Y), i === id ? v : flip(v))); } drag.p = view.rs[view.by.get(drag.id)!].b; }
+    view.build(d); marks(); overlay();
+  } else if (drag.t === 'new') {
+    const A = view.rs[view.by.get(drag.m.a.b)!], pa = toWorld(A, drag.m.a.p), k = onBone(x, y, 26), p = k?.p ?? view.plane(x, y, pa); drag.m.b = k ? at(k.id, k.p) : at(drag.m.a.b, p); if (len(sub(p, pa)) < 0.012) return;
+    drag.q = mirror ? mirrored(drag.m, d, view.rs, view.by) : null; if (drag.q) drag.q.id = 'new2'; view.buildMuscles({ ...d, muscles: [...d.muscles, drag.m, ...(drag.q ? [drag.q] : [])] }, new Set(['new', 'new2'])); view.select(new Set(), new Set(['new', 'new2']));
+  } else if (drag.t === 'end') {
+    const m = M()!; if (drag.which === 'mid') { const p = view.plane(x, y, drag.p), R = view.rs[view.by.get(m.a.b)!]; m.bow = add(m.bow, dirL(R, sub(p, drag.p))); drag.p = p; } else { const k = onBone(x, y, 40); if (k) m[drag.which] = at(k.id, k.p); }
+    view.buildMuscles(d, new Set(sync(m))); marks(); hideSkin(); overlay();
+  } else if (drag.t === 'skin') {
+    if (drag.use === 'grab') { const p = view.plane(x, y, drag.p), v = sub(p, drag.p); if (len(v) < 1e-5) return; dab(drag.p, drag.n, mul(v, 0.5 + power)); drag.p = p; view.brush(p, radius); return; }
+    const n = Math.min(14, Math.max(1, Math.ceil(Math.hypot(x - drag.x, y - drag.y) / 6))); for (let i = 1; i <= n; i++) { const { o, d: dd } = view.ray(drag.x + (x - drag.x) * i / n, drag.y + (y - drag.y) * i / n), k = view.skin!.pick(o, dd); if (!k || len(sub(k.p, drag.p)) < radius * 0.25) continue; dab(k.p, k.n); drag.p = k.p; view.brush(k.p, radius); } drag.x = x; drag.y = y;
+  } else { const { o, d: dd } = view.ray(x, y), k = view.skin!.pick(o, dd, false); if (!k) return; const v = sub(k.p, drag.p), L = len(v); if (L < Math.max(0.0015, ht === 'comb' ? 0 : radius * 0.3)) return; strand(k.p, k.n, v); drag.p = k.p; drag.n = k.n; view.brush(k.p, radius); }
 }, true);
 const up = (e: PointerEvent) => {
-  if (!e.isPrimary) return; view.controls.enabled = true; const D = drag, d = store.doc; drag = null;
-  if (D?.t === 'bone' && D.moved) { done(); render(); }
-  else if (D?.t === 'brush') { if (D.st.stamps.length) { d.strokes.push(D.st); if (D.mst?.stamps.length) d.strokes.push(D.mst); if (D.use === 'hairAdd' || D.use === 'hairDel' || D.use === 'scar') view.refreshFur(); store.commit(); if (d.growths.length && !brushOn) view.buildGrowths(d); bar(); } }
-  else if (D?.t === 'grow') {
-    const R = view.body.rest[D.bone], H = d.body.height / 1.75, ln = 0.12; let pts = D.path.map((p) => sub(p, D.p)); if (!pts.length) pts = [[D.n[0] * ln / 2, D.n[1] * ln / 2, D.n[2] * ln / 2], [D.n[0] * ln, D.n[1] * ln, D.n[2] * ln]];
-    if (pts.length > 10) { const s = pts; pts = Array.from({ length: 9 }, (_, i) => s[Math.round((i + 1) / 9 * (s.length - 1))]); }
-    const n = norm([D.n[0] + 0.001, D.n[1], D.n[2]]), g = growth(R.id, toLocal(R, D.p), dirLocal(R, n), pts.map((p) => dirLocal(R, [p[0] / H, p[1] / H, p[2] / H])), { kind, ...KINDS.find((k) => k[0] === kind)![2] });
-    d.growths.push(g);
-    if (mirror && Math.abs(D.p[0]) > 0.012) { const m = view.body.bone.get(byId(d, R.id)?.mirror ?? R.id); if (m !== undefined) { const M = view.body.rest[m], q = growth(M.id, toLocal(M, mirrorVec(toWorld(R, g.p))), dirLocal(M, mirrorVec(dirWorld(R, g.n))), g.path.map((p) => dirLocal(M, mirrorVec(dirWorld(R, p)))), { ...g, id: undefined as any }); q.id = g.id + 'm'; q.b = M.id; q.p = toLocal(M, mirrorVec(toWorld(R, g.p))); q.n = dirLocal(M, mirrorVec(dirWorld(R, g.n))); q.path = g.path.map((p) => dirLocal(M, mirrorVec(dirWorld(R, p)))); q.mirror = g.id; g.mirror = q.id; d.growths.push(q); } }
-    gsel = g.id; view.buildGrowths(d); doneLight(); render();
-  } else if (!D && down && tab === 'bones' && Math.hypot(e.clientX - down.x, e.clientY - down.y) < 5) { const { o, d: dir } = view.ray(e.clientX, e.clientY), k = view.body.pick(o, dir); if (k) { sel = view.body.rest[k.bone].id; render(); } }
+  if (!e.isPrimary) return; view.ctl.enabled = true; clearInterval(timer); const g = drag, d = D(); drag = null; const still = down && Math.hypot(e.clientX - down.x, e.clientY - down.y) < 5;
+  if (g?.t === 'bone' && g.go) done(); else if (g?.t === 'end') done();
+  else if (g?.t === 'new') { const pa = toWorld(view.rs[view.by.get(g.m.a.b)!], g.m.a.p), k = onBone(e.clientX, e.clientY, 60); if (k && len(sub(k.p, pa)) > 0.02) { const m: Muscle = { ...g.m, id: uid(), b: at(k.id, k.p) }; put(m); } else { view.buildMuscles(d, new Set()); if (still) { msel = null; const h2 = view.hit(e.clientX, e.clientY, 'muscles'); if (h2) { msel = h2.id; mt = 'edit'; } } else hint.innerHTML = 'Мышца не закрепилась: доведи линию <b>до другой кости</b>.'; marks(); if (still) draw(); } }
+  else if (g?.t === 'skin') { if (g.a.stamps.length) { d.strokes.push(g.a, ...(g.b?.stamps.length ? [g.b] : [])); light(); if (d.hairs.length && !['paint'].includes(g.use)) view.buildHair(d); } }
+  else if (g?.t === 'hair') { if (g.ch) { light(); draw(); } }
+  else if (still) { if (step === 'bones') { const k = view.hit(e.clientX, e.clientY, 'bones'); if (k) { sel = k.id; marks(); draw(); } } if (step === 'muscles') { const k = view.hit(e.clientX, e.clientY, 'muscles'); msel = k?.id ?? null; if (k) mt = 'edit'; marks(); draw(); } }
   down = null;
 };
-canvas.addEventListener('pointerup', up); canvas.addEventListener('pointercancel', up); canvas.addEventListener('pointerleave', () => view.brush(null));
-
+cv.addEventListener('pointerup', up); cv.addEventListener('pointercancel', up); cv.addEventListener('pointerleave', () => { if (!drag) view.brush(null); });
 addEventListener('keydown', (e) => {
-  if ((e.target as HTMLElement).matches('input:not([type=range]), select')) return; const c = e.ctrlKey || e.metaKey;
-  if (c && e.code === 'KeyZ') { e.preventDefault(); step(e.shiftKey); } else if (c && e.code === 'KeyY') { e.preventDefault(); step(true); }
-  else if (e.code === 'BracketLeft' || e.code === 'BracketRight') { radius = Math.min(0.2, Math.max(0.008, radius * (e.code === 'BracketLeft' ? 0.85 : 1.18))); if (brushes()) render(); }
+  if ((e.target as HTMLElement).matches('input:not([type=range]):not([type=checkbox])')) return; const c = e.ctrlKey || e.metaKey;
+  if (c && e.code === 'KeyZ') { e.preventDefault(); back(e.shiftKey); } else if (c && e.code === 'KeyY') { e.preventDefault(); back(true); } else if (!c && /^Digit[1-5]$/.test(e.code)) go(STEPS[+e.code[5] - 1][0]);
+  else if (e.code === 'BracketLeft' || e.code === 'BracketRight') { radius = Math.min(0.2, Math.max(0.006, radius * (e.code === 'BracketLeft' ? 0.85 : 1.18))); draw(); } else if (e.code === 'Delete' && step === 'muscles' && M()) { const m = M()!, z = new Set([m.id, mirror ? m.mirror : '']); D().muscles = D().muscles.filter((x) => !z.has(x.id)); msel = null; done(); }
 });
 
-// ---------- метки костей поверх сцены ----------
+// ---------- метки поверх сцены ----------
 function overlay() {
-  if (tab === 'growth' && drag?.t === 'grow') { svg.innerHTML = `<polyline class="drawn" points="${drag.px}"/>`; return; }
-  if (tab !== 'bones' || !view.body) { if (svg.childNodes.length) svg.innerHTML = ''; return; }
-  const b = canvas.getBoundingClientRect(), both = new Set(pair(store.doc, sel, mirror)); let a = '', j = '';
-  for (const R of view.body.rest) { const p = view.screen(R.a), q = view.screen(R.b), s = both.has(R.id) ? ' sel' : ''; a += `<line class="bone${s}" x1="${(p.x - b.left).toFixed(1)}" y1="${(p.y - b.top).toFixed(1)}" x2="${(q.x - b.left).toFixed(1)}" y2="${(q.y - b.top).toFixed(1)}"/>`; j += `<circle class="joint${s}" cx="${(q.x - b.left).toFixed(1)}" cy="${(q.y - b.top).toFixed(1)}" r="${s ? 7 : R.tag === 'finger' ? 3 : 4.5}"/>`; }
-  svg.innerHTML = a + j;
+  let s = ''; const f = (p: V3) => { const q = view.screen(p); return [q.x.toFixed(1), q.y.toFixed(1)]; };
+  if (step === 'bones') { const S = new Set(pair(D(), sel, mirror)); let j = ''; for (const R of view.rs) { const a = f(R.a), b = f(R.b), c = S.has(R.id) ? ' sel' : ''; s += `<line class="bn${c}" x1="${a[0]}" y1="${a[1]}" x2="${b[0]}" y2="${b[1]}"/>`; if (bt !== 'thick') j += `<circle class="jt${c}" cx="${b[0]}" cy="${b[1]}" r="${c ? 7 : ['finger', 'tip', 'toe'].includes(R.tag) ? 3 : 5}"/>`; } s += j; }
+  if (step === 'muscles' && mt === 'edit') { const P = msel && view.paths.get(msel); if (P) { s += `<polyline class="ln" points="${P.p.map((p) => f(p).join()).join(' ')}"/>`; for (const [i, c] of [[0, ''], [24, ''], [12, ' mid']] as [number, string][]) { const p = f(P.p[i]); s += `<circle class="hd${c}" cx="${p[0]}" cy="${p[1]}" r="7"/>`; } } }
+  if (svg.innerHTML !== s) svg.innerHTML = s;
 }
-
-view.build(store.doc, FULL); render(); view.frame('body');
-view.renderer.setAnimationLoop(() => { flush(); view.tick(); if (tab === 'bones') overlay(); });
-if (import.meta.env.DEV) Object.assign(window, { lab: { view, store, preset, replace } });
+view.wake(); view.tick(); rebuild(); draw(); view.frame('all'); view.gl.setAnimationLoop(() => { if (view.tick() && (step === 'bones' || step === 'muscles')) overlay(); });
+if (import.meta.env.DEV) Object.assign(window, { lab: { view, store, fresh, replace, go, draw, rebuild, exampleArm } });

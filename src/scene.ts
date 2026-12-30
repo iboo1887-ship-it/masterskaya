@@ -1,0 +1,128 @@
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { hex, norm, add, type V3 } from './math';
+import type { Doc, Muscle } from './doc';
+import { mesh, normals, type Mesh } from './sdf';
+import { dirW, rest, shape, toWorld, type Rest } from './skeleton';
+import { geometry, path, type Path } from './muscle';
+import { Skin } from './skin';
+import { boneMat, ghostMat, hairMat, hairU, muscleMat, skinMat, skinU } from './shaders';
+
+export type Layer = 'bones' | 'muscles' | 'skin' | 'hair';
+const cache = new Map<string, THREE.BufferGeometry>();
+function boneGeo(R: Rest): THREE.BufferGeometry {
+  const key = [R.tag, R.side, R.len.toFixed(4), R.tag === 'head' ? 1 : 0].join(), old = cache.get(key); if (old) { cache.delete(key); cache.set(key, old); return old; }
+  const L = R.tag === 'head' ? 0.21 : R.len, h = { finger: 0.0018, tip: 0.0017, toe: 0.0023, hand: 0.0024, foot: 0.0032, head: 0.003, chest: 0.0036, pelvis: 0.0036, neck: 0.003, spine: 0.0038, tail: 0.0032, clav: 0.0032, farm: 0.0037, uarm: 0.0042, thigh: 0.005, shin: 0.0046 }[R.tag];
+  const m: Mesh = mesh(shape(R.tag, L, R.side), h, [], 2.4e6), g = new THREE.BufferGeometry(), n = m.ao.length, gr = new Float32Array(n);
+  if (R.tag === 'chest') for (let i = 0; i < n; i++) { const x = Math.abs(m.pos[i * 3]), z = m.pos[i * 3 + 2]; gr[i] = Math.max(0, Math.min(1, (z - 0.05) * 60)) * Math.max(0, Math.min(1, (x - 0.018) * 200)) * Math.max(0, Math.min(1, (0.082 - x) * 60)); }
+  g.setAttribute('position', new THREE.BufferAttribute(m.pos, 3)); g.setAttribute('normal', new THREE.BufferAttribute(m.normal, 3)); g.setAttribute('ao', new THREE.BufferAttribute(m.ao, 1)); g.setAttribute('gris', new THREE.BufferAttribute(gr, 1)); g.setIndex(new THREE.BufferAttribute(m.index, 1)); g.computeBoundingSphere();
+  cache.set(key, g); if (cache.size > 160) { const k = cache.keys().next().value!; cache.get(k)!.dispose(); cache.delete(k); } return g;
+}
+
+export class Scene {
+  gl: THREE.WebGLRenderer; scene = new THREE.Scene(); cam = new THREE.PerspectiveCamera(30, 1, 0.03, 40); ctl: OrbitControls;
+  rs: Rest[] = []; by = new Map<string, number>(); paths = new Map<string, Path>(); skin: Skin | null = null;
+  layer: Record<Layer, THREE.Group> = { bones: new THREE.Group(), muscles: new THREE.Group(), skin: new THREE.Group(), hair: new THREE.Group() };
+  boneMesh = new Map<string, THREE.Mesh>(); muscleMesh = new Map<string, THREE.Mesh>(); private skinMesh?: THREE.Mesh; private ghost?: THREE.Mesh; private hair?: THREE.Mesh; private eyes: THREE.Group[] = []; private roots: V3[] = [];
+  private bm = boneMat(); private bs = boneMat(0.22); private mm = muscleMat(); private ms = muscleMat(true); private sm = skinMat(); private gm = ghostMat(); private hm = hairMat(); private tex?: THREE.Texture; private texKey = '';
+  private fly: { p: THREE.Vector3; t: THREE.Vector3 } | null = null; private look = { x: 0, y: 0 }; 
+  /** Кадр рисуется, только когда что-то меняется: на слабом ноутбуке это бережёт и батарею, и скорость. */
+  private till = 0; private ratio = Math.min(devicePixelRatio, 1.5); private slow = 0; private last = 0;
+  wake(ms = 400, shadow = false) { this.till = Math.max(this.till, performance.now() + ms); if (shadow) this.gl.shadowMap.needsUpdate = true; }
+
+  constructor(cv: HTMLCanvasElement) {
+    this.gl = new THREE.WebGLRenderer({ canvas: cv, antialias: true }); this.gl.setPixelRatio(Math.min(devicePixelRatio, 1.5)); this.gl.toneMapping = THREE.ACESFilmicToneMapping; this.gl.toneMappingExposure = 1.02; this.gl.shadowMap.enabled = true; this.gl.shadowMap.type = THREE.PCFShadowMap; this.gl.shadowMap.autoUpdate = false;
+    this.scene.background = this.backdrop(); const pm = new THREE.PMREMGenerator(this.gl); this.scene.environment = pm.fromScene(new RoomEnvironment(), 0.04).texture; this.scene.environmentIntensity = 0.34;
+    const key = new THREE.DirectionalLight('#ffeed8', 2.7); key.position.set(1.9, 3.6, 2.9); key.castShadow = true; key.shadow.mapSize.set(2048, 2048); key.shadow.bias = -0.0003; key.shadow.normalBias = 0.006; key.shadow.radius = 4; key.shadow.intensity = 0.8; Object.assign(key.shadow.camera, { left: -1.5, right: 1.5, top: 1.6, bottom: -1.6, near: 0.5, far: 9 }); key.target.position.set(0, 0.9, 0);
+    const rim = new THREE.DirectionalLight('#9cc6e8', 2.2); rim.position.set(-2.6, 2.4, -2.8); const fill = new THREE.DirectionalLight('#e8b48a', 0.35); fill.position.set(-3, 0.6, 2); this.scene.add(key, key.target, rim, fill, ...Object.values(this.layer));
+    const st = new THREE.Mesh(new THREE.CylinderGeometry(0.62, 0.66, 0.05, 96), new THREE.MeshStandardMaterial({ color: '#4a4640', roughness: 0.75 })); st.position.y = -0.0255; st.receiveShadow = true; const ring = new THREE.Mesh(new THREE.TorusGeometry(0.61, 0.0035, 10, 120), new THREE.MeshStandardMaterial({ color: '#b08a4c', metalness: 0.9, roughness: 0.35 })); ring.rotation.x = Math.PI / 2; ring.position.y = 0.0005; this.scene.add(st, ring);
+    this.ctl = new OrbitControls(this.cam, cv); this.ctl.enableDamping = true; this.ctl.dampingFactor = 0.12; this.ctl.minDistance = 0.12; this.ctl.maxDistance = 7; this.ctl.addEventListener('start', () => (this.fly = null)); this.cam.position.set(0.9, 1.25, 4.3); this.ctl.target.set(0, 0.9, 0);
+    addEventListener('pointermove', (e) => { this.look.x = e.clientX / innerWidth * 2 - 1; this.look.y = 1 - e.clientY / innerHeight * 2; this.wake(); }); addEventListener('wheel', () => this.wake(900), { passive: true }); for (const k of ['pointerdown', 'pointerup', 'keydown', 'input']) addEventListener(k, () => this.wake(900));
+  }
+  private backdrop() { const c = document.createElement('canvas'); c.width = 64; c.height = 512; const g = c.getContext('2d')!, l = g.createLinearGradient(0, 0, 0, 512); l.addColorStop(0, '#2c3335'); l.addColorStop(0.55, '#4b5452'); l.addColorStop(0.8, '#5a5f59'); l.addColorStop(1, '#3a3d3a'); g.fillStyle = l; g.fillRect(0, 0, 64, 512); const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t; }
+  size(w: number, h: number) { this.gl.setSize(w, h, false); this.cam.aspect = w / h; this.cam.updateProjectionMatrix(); this.wake(); }
+
+  build(doc: Doc) {
+    this.rs = rest(doc); this.by = new Map(this.rs.map((r, i) => [r.id, i])); const g = this.layer.bones, live = new Set<string>();
+    for (const R of this.rs) {
+      live.add(R.id); let m = this.boneMesh.get(R.id); const geo = boneGeo(R); if (!m) { m = new THREE.Mesh(geo, this.bm); m.castShadow = m.receiveShadow = true; m.userData.id = R.id; m.matrixAutoUpdate = false; this.boneMesh.set(R.id, m); g.add(m); } m.geometry = geo;
+      const f = R.tag === 'head' ? R.len / 0.21 : 1, k = R.k * f, q = R.tag === 'head' ? k : 1; m.matrix.set(R.X[0] * k, R.Y[0] * q, R.Z[0] * k, R.a[0], R.X[1] * k, R.Y[1] * q, R.Z[1] * k, R.a[1], R.X[2] * k, R.Y[2] * q, R.Z[2] * k, R.a[2], 0, 0, 0, 1); m.matrixWorldNeedsUpdate = true;
+    }
+    for (const [id, m] of this.boneMesh) if (!live.has(id)) { m.removeFromParent(); this.boneMesh.delete(id); }
+    this.buildMuscles(doc); this.buildEyes(doc);
+  }
+  buildMuscles(doc: Doc, only?: Set<string>) {
+    this.wake(600, true);
+    const live = new Set(doc.muscles.map((m) => m.id)); for (const [id, m] of this.muscleMesh) if (!live.has(id)) { m.removeFromParent(); m.geometry.dispose(); this.muscleMesh.delete(id); this.paths.delete(id); }
+    for (const m of doc.muscles) if (!only || only.has(m.id)) this.muscle(m);
+  }
+  private muscle(m: Muscle) {
+    const P = path(m, this.rs, this.by), old = this.muscleMesh.get(m.id); if (!P) { old?.removeFromParent(); this.muscleMesh.delete(m.id); this.paths.delete(m.id); return; } this.paths.set(m.id, P);
+    const G = geometry(m, P), g = new THREE.BufferGeometry(), t = new Float32Array(G.pos.length), c = hex(m.color); for (let i = 0; i < t.length; i += 3) t.set(c, i);
+    g.setAttribute('position', new THREE.BufferAttribute(G.pos, 3)); g.setAttribute('info', new THREE.BufferAttribute(G.info, 4)); g.setAttribute('tint', new THREE.BufferAttribute(t, 3)); g.setIndex(G.idx); const N = normals(G.pos, Uint32Array.from(G.idx));
+    const W = G.pos.length / 3 / (SIDE + 1); for (let i = 0; i < W; i++) { const a = i * (SIDE + 1) * 3, b = a + SIDE * 3, n = norm([N[a] + N[b], N[a + 1] + N[b + 1], N[a + 2] + N[b + 2]]); N.set(n, a); N.set(n, b); }
+    g.setAttribute('normal', new THREE.BufferAttribute(N, 3)); if (old) { old.geometry.dispose(); old.geometry = g; } else { const x = new THREE.Mesh(g, this.mm); x.castShadow = x.receiveShadow = true; x.userData.id = m.id; this.muscleMesh.set(m.id, x); this.layer.muscles.add(x); }
+  }
+  select(bones: Set<string>, muscles: Set<string>) { for (const [id, m] of this.boneMesh) m.material = bones.has(id) ? this.bs : this.bm; for (const [id, m] of this.muscleMesh) m.material = muscles.has(id) ? this.ms : this.mm; }
+
+  buildSkin(doc: Doc, q = 1) {
+    this.wake(600, true);
+    this.dropSkin(); const s = (this.skin = new Skin(doc, this.rs, this.by, [...this.paths.values()], q)), g = new THREE.BufferGeometry(), A = (a: Float32Array, n: number) => new THREE.BufferAttribute(a, n);
+    g.setAttribute('position', A(s.pos, 3)); g.setAttribute('normal', A(s.normal, 3)); g.setAttribute('color', A(s.color, 3)); g.setAttribute('mask', A(s.mask, 1)); g.setAttribute('ao', A(s.ao, 1)); g.setIndex(new THREE.BufferAttribute(s.index, 1));
+    this.skinMesh = new THREE.Mesh(g, this.sm); this.skinMesh.receiveShadow = true; this.skinMesh.frustumCulled = false; this.ghost = new THREE.Mesh(g, this.gm); this.ghost.frustumCulled = false; this.ghost.renderOrder = 5; this.ghost.visible = false; this.layer.skin.add(this.skinMesh, this.ghost); this.skinMesh.visible = s.mask.some((m) => m > 0.3);
+    this.buildHair(doc); this.look2(doc);
+  }
+  dropSkin() { for (const m of [this.skinMesh, this.ghost]) m?.removeFromParent(); this.skinMesh?.geometry.dispose(); this.skinMesh = this.ghost = undefined; this.skin = null; this.hair?.removeFromParent(); this.hair?.geometry.dispose(); this.hair = undefined; }
+  showGhost(v: boolean) { if (this.ghost) this.ghost.visible = v; }
+  touch(...k: ('position' | 'normal' | 'color' | 'mask')[]) { for (const a of k) (this.skinMesh!.geometry.getAttribute(a) as THREE.BufferAttribute).needsUpdate = true; this.skinMesh!.visible = true; }
+  look2(doc: Doc) { for (const k of ['pores', 'gloss', 'veins', 'freckles', 'scales', 'wrinkles']) skinU['u_' + k].value = doc.skin[k]; hairU.u_fall.value = doc.hair.fall; hairU.u_shine.value = doc.hair.shine; }
+  brush(p: V3 | null, r = 0) { const b = skinU.u_brush.value as THREE.Vector4; if (p) b.set(...p, r); else b.w = 0; }
+  see(v: number) { skinU.u_see.value = v; }
+
+  buildHair(doc: Doc) {
+    this.hair?.removeFromParent(); this.hair?.geometry.dispose(); this.hair = undefined; const s = this.skin; this.roots = []; if (!s || !doc.hairs.length) return;
+    const n = doc.hairs.length, P = new Float32Array(n * 3), N = new Float32Array(n * 3), D = new Float32Array(n * 3), K = new Float32Array(n * 3), Q = new Float32Array(n * 4), col = new Map<string, V3>();
+    doc.hairs.forEach((h, i) => {
+      const bi = this.by.get(h.b); if (bi === undefined) { this.roots.push([0, -9, 0]); return; } const R = this.rs[bi], w = toWorld(R, h.p), v = s.snap(w); let p = w, m: V3 = [0, 1, 0]; if (v >= 0) { m = s.nrm(v); const a = s.at(v), d = (w[0] - a[0]) * m[0] + (w[1] - a[1]) * m[1] + (w[2] - a[2]) * m[2]; p = add(w, m, -d); }
+      this.roots.push(p); if (!col.has(h.k)) col.set(h.k, hex(h.k)); P.set(p, i * 3); N.set(m, i * 3); D.set(dirW(R, h.d), i * 3); K.set(col.get(h.k)!, i * 3); Q.set([v >= 0 ? h.l : 0, h.w, h.c, h.s], i * 4);
+    });
+    const g = new THREE.InstancedBufferGeometry(), S = 10, pos: number[] = [], idx: number[] = []; for (let i = 0; i <= S; i++) { pos.push(-0.5, i / S, 0, 0.5, i / S, 0); if (i) { const a = i * 2; idx.push(a - 2, a - 1, a, a, a - 1, a + 1); } }
+    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setIndex(idx); for (const [k, a, c] of [['iP', P, 3], ['iN', N, 3], ['iD', D, 3], ['iK', K, 3], ['iQ', Q, 4]] as [string, Float32Array, number][]) g.setAttribute(k, new THREE.InstancedBufferAttribute(a, c)); g.instanceCount = n;
+    this.hair = new THREE.Mesh(g, this.hm); this.hair.frustumCulled = false; this.layer.hair.add(this.hair);
+    // волосы не проваливаются сквозь голову, шею и грудь
+    const C = hairU.u_c.value as THREE.Vector3[], Rr = hairU.u_r.value as THREE.Vector3[], t = doc.skin.thick; C.forEach((c) => c.set(0, -9, 0)); let k = 0;
+    for (const R of this.rs) { if (k > 3) break; const f = R.len / 0.21; if (R.tag === 'head') { C[k].set(...toWorld(R, [0, 0.66, -0.013 * f])); Rr[k++].set(0.0725 + t, 0.076 + t, 0.091 + t).multiplyScalar(f * R.k); } else if (R.tag === 'neck') { C[k].set(...toWorld(R, [0, 0.4, 0.006])); Rr[k++].set(0.046 + t, 0.1, 0.046 + t); } else if (R.tag === 'chest') { C[k].set(...toWorld(R, [0, 0.62, -0.002])); Rr[k++].set(0.15 + t, 0.135, 0.098 + t); } }
+  }
+  /** Какие волосы задела кисть. */
+  hairsNear(c: V3, r: number): number[] { const o: number[] = []; this.roots.forEach((p, i) => { if ((p[0] - c[0]) ** 2 + (p[1] - c[1]) ** 2 + (p[2] - c[2]) ** 2 < r * r) o.push(i); }); return o; }
+  setHair(i: number, d: V3 | null, l: number, k: V3) { const g = this.hair!.geometry, D = g.getAttribute('iD') as THREE.BufferAttribute, Q = g.getAttribute('iQ') as THREE.BufferAttribute, K = g.getAttribute('iK') as THREE.BufferAttribute; if (d) D.setXYZ(i, ...d); Q.setX(i, l); K.setXYZ(i, ...k); D.needsUpdate = Q.needsUpdate = K.needsUpdate = true; }
+
+  buildEyes(doc: Doc) {
+    this.wake(); this.eyes.forEach((e) => e.removeFromParent()); this.eyes = []; const E = doc.eyes; if (!E.on) return; const key = doc.colors.eye + E.slit; if (key !== this.texKey) { this.tex?.dispose(); this.tex = iris(doc.colors.eye, E.slit); this.texKey = key; }
+    const mat = new THREE.MeshPhysicalMaterial({ map: this.tex, roughness: 0.07, clearcoat: 1, clearcoatRoughness: 0.03, emissive: '#fff', emissiveMap: this.tex, emissiveIntensity: E.glow * 1.2 });
+    for (const R of this.rs) if (R.tag === 'head') for (const q of [1, -1]) { const f = R.len / 0.21 * R.k, g = new THREE.Group(), b = new THREE.Mesh(BALL, mat); b.scale.setScalar(0.0138 * E.size * f); g.add(b); g.position.set(...toWorld(R, [0.0315 * q * f, 0.1125 / 0.21, 0.0615 * f])); g.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(new THREE.Vector3(...R.X), new THREE.Vector3(...R.Y), new THREE.Vector3(...R.Z))); this.layer.muscles.parent!.add(g); this.eyes.push(g); }
+  }
+
+  frame(id: 'all' | string) { const R = this.rs[this.by.get(id) ?? -1]; if (!R) { this.fly = { t: new THREE.Vector3(0, 0.88, 0), p: new THREE.Vector3(1.0, 1.15, this.cam.aspect < 0.9 ? 5 : 3.75) }; return; } const c = new THREE.Vector3((R.a[0] + R.b[0]) / 2, (R.a[1] + R.b[1]) / 2, (R.a[2] + R.b[2]) / 2), d = Math.max(0.42, R.len * 3.4), v = this.cam.position.clone().sub(this.ctl.target).normalize(); this.fly = { t: c, p: c.clone().addScaledVector(v, d) }; }
+  tick(): boolean {
+    const now = performance.now(); if (!this.fly && now > this.till) { this.last = 0; return false; }
+    // если кадры тяжёлые, немного снижаем чёткость, пока идёт движение
+    if (this.last) { const dt = now - this.last; this.slow = this.slow * 0.9 + (dt > 45 ? 1 : dt < 22 ? -0.3 : 0) * 0.1; if (this.slow > 0.6 && this.ratio > 0.75) { this.ratio = Math.max(0.75, this.ratio * 0.85); this.slow = 0; this.gl.setPixelRatio(this.ratio); this.size(innerWidth, innerHeight); } } this.last = now;
+    if (this.fly) { this.cam.position.lerp(this.fly.p, 0.13); this.ctl.target.lerp(this.fly.t, 0.13); if (this.cam.position.distanceTo(this.fly.p) < 0.003) this.fly = null; }
+    for (const e of this.eyes) e.children[0].rotation.set(-this.look.y * 0.22, this.look.x * 0.36, 0); this.ctl.update(); this.gl.render(this.scene, this.cam); return true;
+  }
+  ray(x: number, y: number) { const b = this.gl.domElement.getBoundingClientRect(), r = new THREE.Raycaster(); r.setFromCamera(new THREE.Vector2((x - b.left) / b.width * 2 - 1, 1 - (y - b.top) / b.height * 2), this.cam); return { o: r.ray.origin.toArray() as V3, d: r.ray.direction.toArray() as V3, r }; }
+  hit(x: number, y: number, what: 'bones' | 'muscles'): { id: string; p: V3; n: V3; dist: number } | null { const { r } = this.ray(x, y), h = r.intersectObjects([...(what === 'bones' ? this.boneMesh : this.muscleMesh).values()], false)[0]; return h ? { id: h.object.userData.id, p: h.point.toArray() as V3, n: h.face!.normal.clone().transformDirection(h.object.matrixWorld).toArray() as V3, dist: h.distance } : null; }
+  screen(p: V3) { const b = this.gl.domElement.getBoundingClientRect(), v = new THREE.Vector3(...p).project(this.cam); return { x: b.left + (v.x + 1) / 2 * b.width, y: b.top + (1 - v.y) / 2 * b.height }; }
+  plane(x: number, y: number, p: V3): V3 { const { o, d } = this.ray(x, y), n = this.cam.getWorldDirection(new THREE.Vector3()), k = ((p[0] - o[0]) * n.x + (p[1] - o[1]) * n.y + (p[2] - o[2]) * n.z) / (d[0] * n.x + d[1] * n.y + d[2] * n.z); return add(o, d, k); }
+  shot() { this.gl.render(this.scene, this.cam); return this.gl.domElement.toDataURL('image/png'); }
+}
+const SIDE = 22, BALL = new THREE.SphereGeometry(1, 40, 28).rotateY(-Math.PI / 2);
+function iris(color: string, slit: number) {
+  const W = 1024, H = 512, c = document.createElement('canvas'); c.width = W; c.height = H; const g = c.getContext('2d')!, cx = W / 2, cy = H / 2; g.fillStyle = '#ece4da'; g.fillRect(0, 0, W, H); const sg = g.createRadialGradient(cx, cy, 60, cx, cy, 230); sg.addColorStop(0, '#efe9e200'); sg.addColorStop(1, '#c4756699'); g.fillStyle = sg; g.fillRect(0, 0, W, H);
+  g.strokeStyle = '#b3473a66'; for (let i = 0; i < 46; i++) { const a = Math.random() * 6.28; let x = cx + Math.cos(a) * 230, y = cy + Math.sin(a) * 210; g.lineWidth = 0.6 + Math.random(); g.beginPath(); g.moveTo(x, y); for (let k = 0; k < 6; k++) { x -= Math.cos(a) * 17 + (Math.random() - 0.5) * 14; y -= Math.sin(a) * 16 + (Math.random() - 0.5) * 14; g.lineTo(x, y); } g.stroke(); }
+  const R = 80, col = new THREE.Color(color), ig = g.createRadialGradient(cx, cy, 10, cx, cy, R); ig.addColorStop(0, '#' + col.clone().lerp(new THREE.Color('#d9a441'), 0.35).getHexString()); ig.addColorStop(0.55, color); ig.addColorStop(0.86, '#' + col.clone().multiplyScalar(0.5).getHexString()); ig.addColorStop(1, '#16110f'); g.fillStyle = ig; g.beginPath(); g.arc(cx, cy, R, 0, 7); g.fill();
+  for (let i = 0; i < 180; i++) { const a = Math.random() * 6.28, r0 = 30 + Math.random() * 12, r1 = 50 + Math.random() * 26; g.strokeStyle = Math.random() < 0.5 ? '#ffffff30' : '#0000003c'; g.lineWidth = 1 + Math.random() * 1.4; g.beginPath(); g.moveTo(cx + Math.cos(a) * r0, cy + Math.sin(a) * r0); g.lineTo(cx + Math.cos(a + 0.05) * r1, cy + Math.sin(a + 0.05) * r1); g.stroke(); }
+  g.fillStyle = '#070505'; g.beginPath(); g.ellipse(cx, cy, 30 - slit * 21, 30 + slit * 34, 0, 0, 7); g.fill(); const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8; return t;
+}
