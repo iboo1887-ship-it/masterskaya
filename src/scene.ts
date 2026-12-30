@@ -5,17 +5,18 @@ import { hex, norm, add, type V3 } from './math';
 import type { Doc, Muscle } from './doc';
 import { mesh, normals, type Mesh } from './sdf';
 import { dirW, rest, shape, toWorld, type Rest } from './skeleton';
-import { geometry, path, type Path } from './muscle';
+import { geometry, path, tuned, type Path } from './muscle';
 import { Skin } from './skin';
 import { boneMat, ghostMat, hairMat, hairU, muscleMat, skinMat, skinU } from './shaders';
 
 export type Layer = 'bones' | 'muscles' | 'skin' | 'hair';
 const cache = new Map<string, THREE.BufferGeometry>();
 function boneGeo(R: Rest): THREE.BufferGeometry {
-  const key = [R.tag, R.side, R.len.toFixed(4), R.tag === 'head' ? 1 : 0].join(), old = cache.get(key); if (old) { cache.delete(key); cache.set(key, old); return old; }
-  const L = R.tag === 'head' ? 0.21 : R.len, h = { finger: 0.0018, tip: 0.0017, toe: 0.0023, hand: 0.0024, foot: 0.0032, head: 0.003, chest: 0.0036, pelvis: 0.0036, neck: 0.003, spine: 0.0038, tail: 0.0032, clav: 0.0032, farm: 0.0037, uarm: 0.0042, thigh: 0.005, shin: 0.0046 }[R.tag];
-  const m: Mesh = mesh(shape(R.tag, L, R.side), h, [], 2.4e6), g = new THREE.BufferGeometry(), n = m.ao.length, gr = new Float32Array(n);
+  const key = [R.tag, R.side, R.tag === 'head' ? 1 : (R.len / R.k).toFixed(4), R.kind, R.rays].join(), old = cache.get(key); if (old) { cache.delete(key); cache.set(key, old); return old; }
+  const L = R.tag === 'head' ? 0.21 : R.len / R.k, h = { finger: 0.0018, tip: 0.0017, toe: 0.0023, hand: 0.0024, foot: 0.0032, head: 0.003, chest: 0.0036, pelvis: 0.0036, neck: 0.003, spine: 0.0038, tail: 0.0032, clav: 0.0032, farm: 0.0037, uarm: 0.0042, thigh: 0.005, shin: 0.0046 }[R.tag];
+  const m: Mesh = mesh(shape(R.tag, L, R.side, R.kind, R.rays), R.kind === 'cannon' ? 0.004 : h, [], 2.4e6), g = new THREE.BufferGeometry(), n = m.ao.length, gr = new Float32Array(n);
   if (R.tag === 'chest') for (let i = 0; i < n; i++) { const x = Math.abs(m.pos[i * 3]), z = m.pos[i * 3 + 2]; gr[i] = Math.max(0, Math.min(1, (z - 0.05) * 60)) * Math.max(0, Math.min(1, (x - 0.018) * 200)) * Math.max(0, Math.min(1, (0.082 - x) * 60)); }
+  if (R.kind === 'claw') for (let i = 0; i < n; i++) gr[i] = -Math.max(0, Math.min(1, (m.pos[i * 3 + 1] - 0.004) * 160)); if (R.kind === 'hoof') gr.fill(-1);
   g.setAttribute('position', new THREE.BufferAttribute(m.pos, 3)); g.setAttribute('normal', new THREE.BufferAttribute(m.normal, 3)); g.setAttribute('ao', new THREE.BufferAttribute(m.ao, 1)); g.setAttribute('gris', new THREE.BufferAttribute(gr, 1)); g.setIndex(new THREE.BufferAttribute(m.index, 1)); g.computeBoundingSphere();
   cache.set(key, g); if (cache.size > 160) { const k = cache.keys().next().value!; cache.get(k)!.dispose(); cache.delete(k); } return g;
 }
@@ -47,7 +48,7 @@ export class Scene {
     this.rs = rest(doc); this.by = new Map(this.rs.map((r, i) => [r.id, i])); const g = this.layer.bones, live = new Set<string>();
     for (const R of this.rs) {
       live.add(R.id); let m = this.boneMesh.get(R.id); const geo = boneGeo(R); if (!m) { m = new THREE.Mesh(geo, this.bm); m.castShadow = m.receiveShadow = true; m.userData.id = R.id; m.matrixAutoUpdate = false; this.boneMesh.set(R.id, m); g.add(m); } m.geometry = geo;
-      const f = R.tag === 'head' ? R.len / 0.21 : 1, k = R.k * f, q = R.tag === 'head' ? k : 1; m.matrix.set(R.X[0] * k, R.Y[0] * q, R.Z[0] * k, R.a[0], R.X[1] * k, R.Y[1] * q, R.Z[1] * k, R.a[1], R.X[2] * k, R.Y[2] * q, R.Z[2] * k, R.a[2], 0, 0, 0, 1); m.matrixWorldNeedsUpdate = true;
+      const f = R.tag === 'head' ? R.len / 0.21 : 1, k = R.k * f, q = k; m.matrix.set(R.X[0] * k, R.Y[0] * q, R.Z[0] * k, R.a[0], R.X[1] * k, R.Y[1] * q, R.Z[1] * k, R.a[1], R.X[2] * k, R.Y[2] * q, R.Z[2] * k, R.a[2], 0, 0, 0, 1); m.matrixWorldNeedsUpdate = true;
     }
     for (const [id, m] of this.boneMesh) if (!live.has(id)) { m.removeFromParent(); this.boneMesh.delete(id); }
     this.buildMuscles(doc); this.buildEyes(doc);
@@ -55,7 +56,7 @@ export class Scene {
   buildMuscles(doc: Doc, only?: Set<string>) {
     this.wake(600, true);
     const live = new Set(doc.muscles.map((m) => m.id)); for (const [id, m] of this.muscleMesh) if (!live.has(id)) { m.removeFromParent(); m.geometry.dispose(); this.muscleMesh.delete(id); this.paths.delete(id); }
-    for (const m of doc.muscles) if (!only || only.has(m.id)) this.muscle(m);
+    for (const m of doc.muscles) if (!only || only.has(m.id)) this.muscle(tuned(m, doc));
   }
   private muscle(m: Muscle) {
     const P = path(m, this.rs, this.by), old = this.muscleMesh.get(m.id); if (!P) { old?.removeFromParent(); this.muscleMesh.delete(m.id); this.paths.delete(m.id); return; } this.paths.set(m.id, P);
@@ -69,14 +70,14 @@ export class Scene {
   buildSkin(doc: Doc, q = 1) {
     this.wake(600, true);
     this.dropSkin(); const s = (this.skin = new Skin(doc, this.rs, this.by, [...this.paths.values()], q)), g = new THREE.BufferGeometry(), A = (a: Float32Array, n: number) => new THREE.BufferAttribute(a, n);
-    g.setAttribute('position', A(s.pos, 3)); g.setAttribute('normal', A(s.normal, 3)); g.setAttribute('color', A(s.color, 3)); g.setAttribute('mask', A(s.mask, 1)); g.setAttribute('ao', A(s.ao, 1)); g.setIndex(new THREE.BufferAttribute(s.index, 1));
-    this.skinMesh = new THREE.Mesh(g, this.sm); this.skinMesh.receiveShadow = true; this.skinMesh.frustumCulled = false; this.ghost = new THREE.Mesh(g, this.gm); this.ghost.frustumCulled = false; this.ghost.renderOrder = 5; this.ghost.visible = false; this.layer.skin.add(this.skinMesh, this.ghost); this.skinMesh.visible = s.mask.some((m) => m > 0.3);
+    g.setAttribute('position', A(s.pos, 3)); g.setAttribute('normal', A(s.normal, 3)); g.setAttribute('color', A(s.color, 3)); g.setAttribute('mask', A(s.mask, 1)); g.setAttribute('ao', A(s.ao, 1)); g.setAttribute('suit', A(s.suit, 1)); g.setIndex(new THREE.BufferAttribute(s.index, 1)); g.setDrawRange(0, s.ni);
+    this.skinMesh = new THREE.Mesh(g, this.sm); this.skinMesh.receiveShadow = true; this.skinMesh.frustumCulled = false; this.ghost = new THREE.Mesh(g, this.gm); this.ghost.frustumCulled = false; this.ghost.renderOrder = 5; this.ghost.visible = false; this.layer.skin.add(this.skinMesh, this.ghost); s.grown = false; this.skinMesh.visible = s.mask.some((m) => m > 0.3);
     this.buildHair(doc); this.look2(doc);
   }
   dropSkin() { for (const m of [this.skinMesh, this.ghost]) m?.removeFromParent(); this.skinMesh?.geometry.dispose(); this.skinMesh = this.ghost = undefined; this.skin = null; this.hair?.removeFromParent(); this.hair?.geometry.dispose(); this.hair = undefined; }
   showGhost(v: boolean) { if (this.ghost) this.ghost.visible = v; }
-  touch(...k: ('position' | 'normal' | 'color' | 'mask')[]) { for (const a of k) (this.skinMesh!.geometry.getAttribute(a) as THREE.BufferAttribute).needsUpdate = true; this.skinMesh!.visible = true; }
-  look2(doc: Doc) { for (const k of ['pores', 'gloss', 'veins', 'freckles', 'scales', 'wrinkles']) skinU['u_' + k].value = doc.skin[k]; hairU.u_fall.value = doc.hair.fall; hairU.u_shine.value = doc.hair.shine; }
+  touch(...k: ('position' | 'normal' | 'color' | 'mask')[]) { for (const a of k) (this.skinMesh!.geometry.getAttribute(a) as THREE.BufferAttribute).needsUpdate = true; const g = this.skinMesh!.geometry; if (this.skin!.grown) { this.skin!.grown = false; for (const a in g.attributes) (g.attributes[a] as THREE.BufferAttribute).needsUpdate = true; g.index!.needsUpdate = true; g.setDrawRange(0, this.skin!.ni); } this.skinMesh!.visible = true; }
+  look2(doc: Doc) { skinU.u_cloth.value.set(doc.colors.cloth); for (const k of ['pores', 'gloss', 'veins', 'freckles', 'scales', 'wrinkles']) skinU['u_' + k].value = doc.skin[k]; hairU.u_fall.value = doc.hair.fall; hairU.u_shine.value = doc.hair.shine; }
   brush(p: V3 | null, r = 0) { const b = skinU.u_brush.value as THREE.Vector4; if (p) b.set(...p, r); else b.w = 0; }
   see(v: number) { skinU.u_see.value = v; }
 
@@ -104,7 +105,11 @@ export class Scene {
     for (const R of this.rs) if (R.tag === 'head') for (const q of [1, -1]) { const f = R.len / 0.21 * R.k, g = new THREE.Group(), b = new THREE.Mesh(BALL, mat); b.scale.setScalar(0.0138 * E.size * f); g.add(b); g.position.set(...toWorld(R, [0.0315 * q * f, 0.1125 / 0.21, 0.0615 * f])); g.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(new THREE.Vector3(...R.X), new THREE.Vector3(...R.Y), new THREE.Vector3(...R.Z))); this.layer.muscles.parent!.add(g); this.eyes.push(g); }
   }
 
-  frame(id: 'all' | string) { const R = this.rs[this.by.get(id) ?? -1]; if (!R) { this.fly = { t: new THREE.Vector3(0, 0.88, 0), p: new THREE.Vector3(1.0, 1.15, this.cam.aspect < 0.9 ? 5 : 3.75) }; return; } const c = new THREE.Vector3((R.a[0] + R.b[0]) / 2, (R.a[1] + R.b[1]) / 2, (R.a[2] + R.b[2]) / 2), d = Math.max(0.42, R.len * 3.4), v = this.cam.position.clone().sub(this.ctl.target).normalize(); this.fly = { t: c, p: c.clone().addScaledVector(v, d) }; }
+  /** Силуэт обычного человека рядом: сразу видно, великан перед тобой или коротышка. */
+  ruler(size: number, on: boolean) { if (!this.man) { this.man = manikin(); this.scene.add(this.man); } this.man.visible = on; const k = 1 / size; this.man.scale.setScalar(k); this.man.position.set(-(0.72 + 0.3 * k), -0.05, -0.25 - 0.1 * k); this.wake(); }
+  private man?: THREE.Object3D;
+  height() { let t = 0; for (const [, m] of this.boneMesh) { const b = new THREE.Box3().setFromBufferAttribute(m.geometry.getAttribute('position') as THREE.BufferAttribute).applyMatrix4(m.matrix); t = Math.max(t, b.max.y); } return t; }
+  frame(id: 'all' | string) { const R = this.rs[this.by.get(id) ?? -1]; if (!R) { this.fly = { t: new THREE.Vector3(0, 0.88, 0), p: new THREE.Vector3(1.0, 1.15, this.cam.aspect < 0.9 ? 5 : 3.75) }; const h = this.height(), k = Math.max(1, h / 1.78); if (k > 1.02) { this.fly.t.y = h * 0.5; this.fly.p.multiplyScalar(k); } this.ctl.maxDistance = 7 * k; return; } const c = new THREE.Vector3((R.a[0] + R.b[0]) / 2, (R.a[1] + R.b[1]) / 2, (R.a[2] + R.b[2]) / 2), d = Math.max(0.42, R.len * 3.4), v = this.cam.position.clone().sub(this.ctl.target).normalize(); this.fly = { t: c, p: c.clone().addScaledVector(v, d) }; }
   tick(): boolean {
     const now = performance.now(); if (!this.fly && now > this.till) { this.last = 0; return false; }
     // если кадры тяжёлые, немного снижаем чёткость, пока идёт движение
@@ -117,6 +122,10 @@ export class Scene {
   screen(p: V3) { const b = this.gl.domElement.getBoundingClientRect(), v = new THREE.Vector3(...p).project(this.cam); return { x: b.left + (v.x + 1) / 2 * b.width, y: b.top + (1 - v.y) / 2 * b.height }; }
   plane(x: number, y: number, p: V3): V3 { const { o, d } = this.ray(x, y), n = this.cam.getWorldDirection(new THREE.Vector3()), k = ((p[0] - o[0]) * n.x + (p[1] - o[1]) * n.y + (p[2] - o[2]) * n.z) / (d[0] * n.x + d[1] * n.y + d[2] * n.z); return add(o, d, k); }
   shot() { this.gl.render(this.scene, this.cam); return this.gl.domElement.toDataURL('image/png'); }
+}
+function manikin() {
+  const g = new THREE.Group(), m = new THREE.MeshStandardMaterial({ color: '#9fb0ad', transparent: true, opacity: 0.32, roughness: 1, depthWrite: false }), c = (r: number, l: number, x: number, y: number, z = 0, a = 0) => { const q = new THREE.Mesh(new THREE.CapsuleGeometry(r, l, 6, 16), m); q.position.set(x, y, z); q.rotation.z = a; g.add(q); };
+  c(0.085, 0.07, 0, 1.63); c(0.14, 0.34, 0, 1.18); for (const s of [1, -1]) { c(0.075, 0.68, 0.09 * s, 0.44); c(0.045, 0.52, 0.235 * s, 1.08, 0, 0.16 * s); } return g;
 }
 const SIDE = 22, BALL = new THREE.SphereGeometry(1, 40, 28).rotateY(-Math.PI / 2);
 function iris(color: string, slit: number) {

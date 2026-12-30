@@ -22,8 +22,8 @@ svg.over { position: absolute; inset: 0; width: 100%; height: 100%; pointer-even
 .panel { position: absolute; right: 12px; top: 64px; width: 292px; max-height: calc(100% - 128px); overflow-y: auto; background: var(--glass); border: 1px solid var(--edge); border-radius: 10px; padding: 14px 16px; scrollbar-width: thin; }
 .panel h2 { font-size: 16px; margin: 0 0 10px; font-weight: 650; } .panel h2:not(:first-child) { margin-top: 20px; }
 .panel p { margin: 0 0 12px; color: var(--soft); font-size: 14px; }
-.row { display: grid; grid-template-columns: 1fr auto; align-items: baseline; margin-bottom: 7px; font-size: 14px; } .row output { color: var(--soft); font-variant-numeric: tabular-nums; }
-.row input { grid-column: 1 / -1; width: 100%; accent-color: var(--gold); height: 22px; margin: 0; }
+.row { display: grid; grid-template-columns: 1fr auto; align-items: baseline; margin-bottom: 7px; font-size: 14px; } .row .num { width: 84px; text-align: right; background: none; border: 0; border-bottom: 1px solid transparent; color: var(--soft); padding: 0 2px; font-variant-numeric: tabular-nums; } .row .num:hover, .row .num:focus { border-bottom-color: var(--gold); color: var(--bone); outline: none; }
+.row input[type=range] { grid-column: 1 / -1; width: 100%; accent-color: var(--gold); height: 22px; margin: 0; }
 .color { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; font-size: 14px; } .color input { width: 44px; height: 30px; padding: 2px; background: none; border: 1px solid var(--edge); border-radius: 6px; cursor: pointer; }
 .sw { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 12px; } .sw button { width: 28px; min-height: 28px; padding: 0; border-radius: 50%; border: 2px solid #ffffff30; } .sw button.on { border-color: var(--gold); }
 .check { display: flex; gap: 9px; align-items: center; font-size: 14px; cursor: pointer; padding: 5px 4px; } .check input { accent-color: var(--gold); width: 17px; height: 17px; margin: 0; }
@@ -41,3 +41,7 @@ svg.over { position: absolute; inset: 0; width: 100%; height: 100%; pointer-even
   .tools { top: 58px; left: 8px; width: auto; right: 8px; flex-direction: row; padding: 4px; overflow-x: auto; } .tools button, .tools .check { white-space: nowrap; flex-shrink: 0; } .tools hr { display: none; }
   .panel { top: auto; bottom: 0; right: 0; left: 0; width: auto; max-height: 36dvh; border-radius: 12px 12px 0 0; } .hint, .cams { display: none; } .top input { width: 100px; } .top .gap { display: none; }
 }
+
+.top select { background: var(--glass); border: 1px solid var(--edge); border-radius: 6px; padding: 7px 9px; min-height: 36px; } .top select option { color: #1f2526; }
+.chips { display: flex; flex-wrap: wrap; gap: 5px; margin-bottom: 12px; } .chips button { padding: 5px 10px; min-height: 32px; font-size: 14px; }
+.wide { width: 100%; margin-bottom: 8px; } .panel h2.first { margin-top: 0; }
