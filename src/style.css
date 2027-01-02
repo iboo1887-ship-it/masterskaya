@@ -33,7 +33,7 @@ svg.over { position: absolute; inset: 0; width: 100%; height: 100%; pointer-even
 .name { width: 100%; background: #00000030; border: 1px solid var(--edge); border-radius: 6px; padding: 7px 9px; margin-bottom: 12px; font-weight: 600; }
 
 .hint { position: absolute; left: 50%; bottom: 60px; transform: translateX(-50%); max-width: min(720px, calc(100% - 24px)); background: var(--glass); border-radius: 8px; padding: 8px 14px; font-size: 14px; text-align: center; pointer-events: none; } .hint b { color: var(--gold); font-weight: 600; }
-.cams { position: absolute; left: 12px; bottom: 12px; display: flex; gap: 5px; } .cams button { background: var(--glass); }
+.cams { position: absolute; left: 12px; bottom: 12px; display: flex; gap: 5px; } .cams button:not(.on) { background: var(--glass); }
 .bn { stroke: #ece3cf; stroke-width: 1.5; opacity: .28; } .bn.sel { stroke: var(--gold); stroke-width: 2.5; opacity: .9; }
 .jt { fill: #20282a; stroke: #ece3cf; stroke-width: 1.6; } .jt.sel { fill: var(--gold); stroke: #231a08; }
 .hd { fill: var(--gold); stroke: #231a08; stroke-width: 1.5; } .hd.mid { fill: #fff; } .ln { stroke: var(--gold); stroke-width: 2; stroke-dasharray: 5 5; fill: none; }
@@ -45,3 +45,7 @@ svg.over { position: absolute; inset: 0; width: 100%; height: 100%; pointer-even
 .top select { background: var(--glass); border: 1px solid var(--edge); border-radius: 6px; padding: 7px 9px; min-height: 36px; } .top select option { color: #1f2526; }
 .chips { display: flex; flex-wrap: wrap; gap: 5px; margin-bottom: 12px; } .chips button { padding: 5px 10px; min-height: 32px; font-size: 14px; }
 .wide { width: 100%; margin-bottom: 8px; } .panel h2.first { margin-top: 0; }
+
+.panel p.after { margin-top: 8px; } .panel > button { width: 100%; margin-bottom: 6px; }
+.pals { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-bottom: 14px; } .pal { display: flex; flex-direction: column; gap: 6px; padding: 5px 5px 7px; font-size: 14px; } .pal i { display: flex; gap: 6px; align-items: center; justify-content: center; height: 46px; border-radius: 4px; } .pal b { width: 15px; height: 15px; transform: rotate(45deg); border-radius: 2px; }
+@media (min-width: 821px) { .hint { left: auto; right: 12px; bottom: 12px; transform: none; max-width: calc(100% - 560px); min-height: 36px; } .top button, .top select { padding-left: 9px; padding-right: 9px; } .top input { width: 118px; } }

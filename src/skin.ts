@@ -49,11 +49,11 @@ function envelope(doc: Doc, rs: Rest[], paths: Path[]): { ps: Prim[]; fine: Fine
 
 const EXTRA = 150000; // запас точек под мелкие детали
 export class Skin {
-  pos: Float32Array<ArrayBuffer>; normal: Float32Array<ArrayBuffer>; ao: Float32Array<ArrayBuffer>; color: Float32Array<ArrayBuffer>; mask: Float32Array<ArrayBuffer>; suit: Float32Array<ArrayBuffer>; index: Uint32Array<ArrayBuffer>;
+  pos: Float32Array<ArrayBuffer>; normal: Float32Array<ArrayBuffer>; ao: Float32Array<ArrayBuffer>; color: Float32Array<ArrayBuffer>; mask: Float32Array<ArrayBuffer>; suit: Float32Array<ArrayBuffer>; lum: Float32Array<ArrayBuffer>; root: Float32Array<ArrayBuffer>; index: Uint32Array<ArrayBuffer>;
   bald: Uint8Array; n: number; ni: number; grown = false; private tri: number[][] = []; private grid = new Map<number, number[]>();
   constructor(public doc: Doc, public rs: Rest[], public by: Map<string, number>, paths: Path[], q = 1) {
     const { ps, fine } = envelope(doc, rs, paths), m = mesh(ps, 0.0088 * q, fine.map((f) => ({ ...f, h: f.h * q })), 3.4e6), n = (this.n = m.ao.length), cap = n + EXTRA, big = (a: Float32Array, c: number) => { const o = new Float32Array(cap * c); o.set(a); return o; };
-    this.pos = big(m.pos, 3); this.normal = big(m.normal, 3); this.ao = big(m.ao, 1); this.color = new Float32Array(cap * 3); this.mask = new Float32Array(cap); this.suit = new Float32Array(cap).fill(-1); this.bald = new Uint8Array(cap); this.ni = m.index.length; this.index = new Uint32Array(this.ni + EXTRA * 6); this.index.set(m.index);
+    this.pos = big(m.pos, 3); this.normal = big(m.normal, 3); this.ao = big(m.ao, 1); this.color = new Float32Array(cap * 3); this.mask = new Float32Array(cap); this.suit = new Float32Array(cap).fill(-1); this.lum = new Float32Array(cap); this.root = new Float32Array(cap * 4); this.bald = new Uint8Array(cap); this.ni = m.index.length; this.index = new Uint32Array(this.ni + EXTRA * 6); this.index.set(m.index);
     const c = hex(doc.colors.skin); for (let i = 0; i < n; i++) { this.color.set(c, i * 3); this.tri.push([]); } for (let t = 0; t < this.ni; t++) this.tri[this.index[t]].push((t / 3) | 0); for (let i = 0; i < n; i++) this.put(i);
     if (doc.cloth.on) this.dress(); if (doc.face.on) this.lips();
     for (const s of doc.strokes) this.apply(s, 0, s.stamps.length, true); if (doc.strokes.some((s) => s.tool !== 'all')) normals(this.pos, this.index.subarray(0, this.ni) as any, this.normal);
@@ -91,7 +91,7 @@ export class Skin {
   }
   private split(a: number, b: number): number {
     const i = this.n++, A = this.at(a), B = this.at(b), na = this.nrm(a), nb = this.nrm(b), m = lerp(A, B, 0.5), pa = add(m, na, -dot(sub(m, A), na)), pb = add(m, nb, -dot(sub(m, B), nb)), q = lerp(m, lerp(pa, pb, 0.5), 0.7), n = norm(add(na, nb));
-    this.pos.set(q, i * 3); this.normal.set(n, i * 3); for (let e = 0; e < 3; e++) this.color[i * 3 + e] = (this.color[a * 3 + e] + this.color[b * 3 + e]) / 2; for (const x of [this.ao, this.mask, this.suit]) x[i] = (x[a] + x[b]) / 2; this.tri.push([]); this.put(i); return i;
+    this.pos.set(q, i * 3); this.normal.set(n, i * 3); for (let e = 0; e < 3; e++) this.color[i * 3 + e] = (this.color[a * 3 + e] + this.color[b * 3 + e]) / 2; for (let e = 0; e < 4; e++) this.root[i * 4 + e] = (this.root[a * 4 + e] + this.root[b * 4 + e]) / 2; for (const x of [this.ao, this.mask, this.suit, this.lum]) x[i] = (x[a] + x[b]) / 2; this.tri.push([]); this.put(i); return i;
   }
   query(c: V3, r: number): number[] {
     const out: number[] = [], p = this.pos, f = (v: number) => Math.floor(v / CELL);
@@ -136,10 +136,11 @@ export class Skin {
         else if (T === 'pinch') { const dn = dx * n[0] + dy * n[1] + dz * n[2], h = k * 0.16, u = k * r * 0.035; this.move(i, p[j] - (dx - n[0] * dn) * h + n[0] * u, p[j + 1] - (dy - n[1] * dn) * h + n[1] * u, p[j + 2] - (dz - n[2] * dn) * h + n[2] * u); }
         else if (T === 'grab' && mv) this.move(i, p[j] + mv[0] * f, p[j + 1] + mv[1] * f, p[j + 2] + mv[2] * f);
         else if (T === 'smooth') { let x = 0, y = 0, z = 0, m = 0; const g = Math.min(1, k * 0.9); for (const t of this.tri[i]) for (let e = 0; e < 3; e++) { const v = this.index[t * 3 + e]; if (v !== i) { x += p[v * 3]; y += p[v * 3 + 1]; z += p[v * 3 + 2]; m++; } } if (m) { dl![w * 3] = (x / m - p[j]) * g; dl![w * 3 + 1] = (y / m - p[j + 1]) * g; dl![w * 3 + 2] = (z / m - p[j + 2]) * g; } }
-        else if (T === 'paint' && col) for (let e = 0; e < 3; e++) this.color[j + e] += (col[e] - this.color[j + e]) * Math.min(1, k * 0.7);
+        else if (T === 'paint' && col) { const g = Math.min(1, k * 0.7); this.lum[i] *= 1 - g; for (let e = 0; e < 3; e++) this.color[j + e] += (col[e] - this.color[j + e]) * g; }
+        else if (T === 'glow') this.lum[i] = clamp(this.lum[i] + f * a.s * 1.4);
       });
       if (dl) vs.forEach((i, w) => this.move(i, p[i * 3] + dl[w * 3], p[i * 3 + 1] + dl[w * 3 + 1], p[i * 3 + 2] + dl[w * 3 + 2]));
-      if (!T.startsWith('skin') && T !== 'paint') this.fixNormals(vs);
+      if (!T.startsWith('skin') && T !== 'paint' && T !== 'glow') this.fixNormals(vs);
     }
   }
   pick(o: V3, d: V3, any = true): { p: V3; n: V3; i: number; dist: number } | null {

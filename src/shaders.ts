@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-const NOISE = `
+export const NOISE = `
 float h13(vec3 p){ p=fract(p*.1031); p+=dot(p,p.zyx+31.32); return fract((p.x+p.y)*p.z); }
 vec3 h33(vec3 p){ p=fract(p*vec3(.1031,.1030,.0973)); p+=dot(p,p.yxz+33.33); return fract((p.xxy+p.yxx)*p.zyx); }
 float vn(vec3 p){ vec3 i=floor(p),f=fract(p); f=f*f*(3.-2.*f); return mix(mix(mix(h13(i),h13(i+vec3(1,0,0)),f.x),mix(h13(i+vec3(0,1,0)),h13(i+vec3(1,1,0)),f.x),f.y),mix(mix(h13(i+vec3(0,0,1)),h13(i+vec3(1,0,1)),f.x),mix(h13(i+vec3(0,1,1)),h13(i+vec3(1,1,1)),f.x),f.y),f.z); }
@@ -25,9 +25,9 @@ export const muscleMat = (sel = false) => patch(new THREE.MeshPhysicalMaterial({
    diffuseColor.rgb=mix(ten,red,m); gH=(fas*.0011+fib*.00045+bun*.0012)*mix(.4,1.,m)+cross_*.00003*m;`,
   [['#include <roughnessmap_fragment>', 'float roughnessFactor=mix(.34,.46+.12*fib,m);']]) as THREE.MeshPhysicalMaterial;
 
-export const skinU: U = { u_pores: { value: 0 }, u_gloss: { value: 0 }, u_veins: { value: 0 }, u_freckles: { value: 0 }, u_scales: { value: 0 }, u_wrinkles: { value: 0 }, u_cloth: { value: new THREE.Color('#3c4749') }, u_brush: { value: new THREE.Vector4(0, 0, 0, 0) }, u_see: { value: 1 } };
-export const skinMat = () => patch(new THREE.MeshPhysicalMaterial({ vertexColors: true, roughness: 0.6, sheen: 0.25, sheenColor: new THREE.Color('#f0b8a0'), side: THREE.DoubleSide }), skinU, 'attribute float mask; attribute float ao; attribute float suit; varying float vM; varying float vAo; varying float vSu; varying vec3 vP;', 'vM=mask; vAo=ao; vSu=suit; vP=position; transformed+=objectNormal*.0028*smoothstep(-.02,.25,suit);',
-  'varying float vM; varying float vAo; varying float vSu; varying vec3 vP; uniform vec3 u_cloth; uniform float u_pores,u_gloss,u_veins,u_freckles,u_scales,u_wrinkles,u_see; uniform vec4 u_brush;', `
+export const skinU: U = { u_pores: { value: 0 }, u_gloss: { value: 0 }, u_veins: { value: 0 }, u_freckles: { value: 0 }, u_scales: { value: 0 }, u_wrinkles: { value: 0 }, u_cloth: { value: new THREE.Color('#3c4749') }, u_brush: { value: new THREE.Vector4(0, 0, 0, 0) }, u_see: { value: 1 }, u_mana: { value: new THREE.Color('#19e3f2') } };
+export const skinMat = () => patch(new THREE.MeshPhysicalMaterial({ vertexColors: true, roughness: 0.6, sheen: 0.25, sheenColor: new THREE.Color('#f0b8a0'), side: THREE.DoubleSide }), skinU, 'attribute float mask; attribute float ao; attribute float suit; attribute float lum; varying float vL; varying float vM; varying float vAo; varying float vSu; varying vec3 vP;', 'vL=lum; vM=mask; vAo=ao; vSu=suit; vP=position; transformed+=objectNormal*.0028*smoothstep(-.02,.25,suit);',
+  'varying float vL; varying float vM; varying float vAo; varying float vSu; varying vec3 vP; uniform vec3 u_cloth,u_mana; uniform float u_pores,u_gloss,u_veins,u_freckles,u_scales,u_wrinkles,u_see; uniform vec4 u_brush;', `
    float rag=vn(vP*120.)*.6+vn(vP*310.)*.4, e=vM-.5+(rag-.5)*.28; if(e<0.) discard;
    if(u_see<.99&&h13(floor(gl_FragCoord.xyz*vec3(1.,1.,0.))+3.)>u_see) discard;
    float dist=length(vViewPosition), fine=smoothstep(2.6,.5,dist); vec3 sk=diffuseColor.rgb; float big=vn(vP*23.), mid=vn(vP*70.); sk*=1.+(big-.5)*.15+(mid-.5)*.07; sk.gb*=1.-(vn(vP*38.+4.)-.5)*.12;
@@ -38,7 +38,7 @@ export const skinMat = () => patch(new THREE.MeshPhysicalMaterial({ vertexColors
    float raw=smoothstep(.13,.0,e); sk=mix(sk,vec3(.42,.035,.03),raw*.9); if(!gl_FrontFacing) sk=vec3(.36,.05,.04); float su=step(0.,vSu); sk=mix(sk,u_cloth*(.88+.24*vn(vP*vec3(260.,40.,260.)))*mix(.55,1.,vAo)*(1.-.35*smoothstep(.22,.05,vSu)),su); diffuseColor.rgb=sk;
    gH=(vn(vP*900.)*.35+vn(vP*430.)*.5)*u_pores*.00065*fine+mid*.0012*u_pores-smoothstep(.2,.0,abs(vn(vP*vec3(17.,120.,17.)+vn(vP*31.)*1.3)-.5))*u_wrinkles*u_wrinkles*.0035+vein*.0016+ed*u_scales*.004-raw*.004; gH=mix(gH,vn(vP*vec3(22.,9.,22.))*.006+vn(vP*320.)*.0004*fine,su);
    if(u_brush.w>0.){ float bd=length(vP-u_brush.xyz)/u_brush.w; diffuseColor.rgb=mix(diffuseColor.rgb,vec3(1.,.72,.3),smoothstep(.05,.0,abs(bd-1.))*.85); }`,
-  [['#include <roughnessmap_fragment>', 'float roughnessFactor=mix(.74,.34,u_gloss)+(vn(vP*300.)-.5)*.12-u_scales*.12-raw*.3; roughnessFactor=mix(roughnessFactor,.9,su);'], ['#include <emissivemap_fragment>', '{ vec3 V=normalize(vViewPosition); float th=pow(1.-abs(dot(normal,V)),3.); totalEmissiveRadiance+=diffuseColor.rgb*vec3(.30,.07,.04)*th*.7; }']]) as THREE.MeshPhysicalMaterial;
+  [['#include <roughnessmap_fragment>', 'float roughnessFactor=mix(.74,.34,u_gloss)+(vn(vP*300.)-.5)*.12-u_scales*.12-raw*.3; roughnessFactor=mix(roughnessFactor,.9,su);'], ['#include <emissivemap_fragment>', '{ vec3 V=normalize(vViewPosition); float th=pow(1.-abs(dot(normal,V)),3.); totalEmissiveRadiance+=diffuseColor.rgb*vec3(.30,.07,.04)*th*.7+u_mana*smoothstep(.34,.44,vL)*1.3; }']]) as THREE.MeshPhysicalMaterial;
 
 /** Призрачный контур: показывает, где кожу ещё можно нарастить. */
 export const ghostMat = () => new THREE.ShaderMaterial({ uniforms: skinU, transparent: true, depthWrite: false, vertexShader: 'attribute float mask; varying float vM; varying vec3 vN,vV,vP; void main(){ vM=mask; vP=position; vec4 v=modelViewMatrix*vec4(position,1.); vN=normalMatrix*normal; vV=-v.xyz; gl_Position=projectionMatrix*v; }',

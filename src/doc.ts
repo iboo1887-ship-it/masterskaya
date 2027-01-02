@@ -21,7 +21,7 @@ export interface Muscle {
   zone?: Zone;      // часть тела, для общей настройки
   auto?: boolean;   // поставлена автоматикой
 }
-export type SkinTool = 'skin' | 'skinDel' | 'draw' | 'carve' | 'smooth' | 'pinch' | 'grab' | 'paint' | 'spike' | 'scar' | 'all';
+export type SkinTool = 'skin' | 'skinDel' | 'draw' | 'carve' | 'smooth' | 'pinch' | 'grab' | 'paint' | 'spike' | 'scar' | 'glow' | 'all';
 export interface Stamp { b: string; p: V3; n: V3; r: number; s: number; v?: V3 }
 export interface Stroke { tool: SkinTool; color?: string; det?: number; stamps: Stamp[] }
 /** Один волос. d: куда зачёсан, в осях кости. */
@@ -35,4 +35,5 @@ export interface Doc {
   hand: string; foot: string;
   face: Record<string, number>; cloth: Record<string, number>;
   skin: Record<string, number>; hair: Record<string, number>; eyes: Record<string, number>; colors: Record<string, string>;
+  pal: string; look: Record<string, number>;      // стиль: палитра, грани, контур, свечение
 }

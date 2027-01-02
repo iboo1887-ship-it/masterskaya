@@ -17,4 +17,4 @@ export function slider(label: string, val: number, min: number, max: number, f: 
   return h('div', { class: 'row' }, h('label', { htmlFor: id }, label), out, r);
 }
 export const color = (label: string, val: string, input: (v: string) => void, done: () => void = () => {}) => h('label', { class: 'color' }, h('input', { type: 'color', value: val, oninput: (e: any) => input(e.target.value), onchange: done }), label);
-export const btn = (t: string, f: () => void, on = false, dis = false, title = '') => h('button', { class: on ? 'on' : '', onclick: f, disabled: dis, title }, t);
+export const btn = (t: string, f: () => void, on = false, dis = false, title = '') => h('button', { class: on ? 'on' : '', onclick: f, disabled: dis, title, 'aria-label': title && t.length < 3 ? title : t }, t);
