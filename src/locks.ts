@@ -7,24 +7,28 @@ import { HAIRDOS } from './hairdo';
 import { dirW, toLocal, toWorld } from './skeleton';
 import { NOISE, hairU } from './shaders';
 import { artU } from './art';
-import { outfit, worn } from './wear';
+import { dressed, outfit, worn } from './wear';
+import { capped, hooded } from './gear';
 
 interface Ball { c: V3; r: V3; X: V3; Y: V3; Z: V3; head?: boolean }
 interface Lock { path: V3[]; w: number; L: number; s: number; k: V3; layer: number; mana: number; beard: boolean }
-const N = 13, mul = (a: V3, k: number): V3 => [a[0] * k, a[1] * k, a[2] * k];
+/** Звеньев в пряди: длинным волосам нужно больше, иначе волна ломается. */
+let N = 13; const mul = (a: V3, k: number): V3 => [a[0] * k, a[1] * k, a[2] * k];
 
 export function sculpt(d: Doc, sk: Skin, light: boolean): THREE.BufferGeometry | null {
   const H = sk.rs.find((r) => r.tag === 'head'); if (!H) return null; const f = H.len / 0.21 * H.k, D = HAIRDOS[d.hero.hair] ?? HAIRDOS[0], fall = d.hair.fall, balls: Ball[] = [], W = (p: V3) => toWorld(H, [p[0] * f, p[1] / 0.21, p[2] * f]), L = (p: V3): V3 => { const q = toLocal(H, p); return [q[0] / f, q[1] * 0.21, q[2] / f]; };
   const ball = (c: V3, r: V3, o: { X: V3; Y: V3; Z: V3 }, head = false) => balls.push({ c, r, X: o.X, Y: o.Y, Z: o.Z, head }); ball(W([0, 0.137, -0.012]), mul([0.0755, 0.0795, 0.0945], f), H, true); ball(W([0, 0.07, 0.01]), mul([0.061, 0.066, 0.066], f), H);
   for (const R of sk.rs) { if (R.tag === 'neck') ball(lerp(R.a, R.b, 0.4), [0.056 * R.k, R.len * 0.8, 0.058 * R.k], R); if (R.tag === 'chest') { const w = sk.rs.find((x) => x.tag === 'clav')?.len ?? 0.145; ball(toWorld(R, [0, 0.55, 0.008]), [w * 0.92, R.len * 0.62, 0.112 * R.k], R); } if (R.tag === 'clav') ball(toWorld(R, [0, 0.66, -0.01]), [0.05 * R.k, R.len * 0.72, 0.056 * R.k], R); }
   { const c = outfit(d).collar, R = sk.rs.find((r) => r.tag === 'neck'); if (worn(d) && c && R) ball(add(add(R.a, R.Y, 0.035), [0, 0, -0.03]), [0.108, 0.05 + 0.05 * c, 0.1], R); }
-  const thick = worn(d) ? 0.016 : 0.004;
+  const grand = d.hairs.some((h) => h.t === -1 && h.l > 0.55 * f), cloak = dressed.on && (d.gear?.cape ?? 0) > 0 && d.gear.cape < 6, tuck = hooded(d), flat = capped(d); N = grand ? 30 : 13;
+  if (grand) for (const R of sk.rs) { if (R.tag === 'spine') ball(toWorld(R, [0, 0.5, 0]), [0.115 * R.k, R.len * 0.9, 0.095 * R.k], R); if (R.tag === 'pelvis') { ball(toWorld(R, [0, 0.2, -0.01]), [0.15 * R.k, 0.13, 0.115 * R.k], R); ball(toWorld(R, [0, -3, -0.01]), [0.17 * R.k, 0.34, 0.125 * R.k], R); } }
+  const skirt = outfit(d).skirt > 0; const thick = (worn(d) ? 0.016 : 0.004) + (cloak ? 0.045 : 0) + (skirt && grand ? 0.03 : 0);
   const hit = (p: V3, o: number, B: Ball): V3 | null => { const q = sub(p, B.c), r = B.r.map((v) => v + o + (B.head ? 0 : thick)) as V3, e: V3 = [dot(q, B.X) / r[0], dot(q, B.Y) / r[1], dot(q, B.Z) / r[2]], m = len(e); if (m >= 1) return null; const k = 1 / Math.max(m, 0.08); return add(add(add(B.c, B.X, e[0] * k * r[0]), B.Y, e[1] * k * r[1]), B.Z, e[2] * k * r[2]); };
   // редкие ровные корни из густой посадки
   const roots: { p: V3; d: V3; l: number; c: number; w: number; k: V3; s: number; b: boolean; tie: boolean; q: V3 }[] = [], cells = new Map<string, V3[]>(), far = (p: V3, s: number) => { const g = (v: number) => Math.round(v / s), k = [g(p[0]), g(p[1]), g(p[2])]; for (let x = -1; x <= 1; x++) for (let y = -1; y <= 1; y++) for (let z = -1; z <= 1; z++) if ((cells.get([k[0] + x, k[1] + y, k[2] + z, s].join()) ?? []).some((o) => len(sub(o, p)) < s)) return false; const q = [...k, s].join(); cells.set(q, [...(cells.get(q) ?? []), p]); return true; };
   const size = (light ? 1.5 : 1) * f; for (const h of d.hairs) {
-    if (h.b !== H.id || h.t === undefined) continue; const beard = h.t === 0, tie = h.t > 0 && !D.tuft, w0 = toWorld(H, h.p), q = L(w0), tiny = h.l < 0.016 * f, s = (beard ? 0.0042 + h.l * 0.04 : tiny ? 0.0052 : D.tuft ?? (h.l < 0.07 * f ? 0.0098 : q[1] > 0.165 ? 0.0086 : 0.0108)) * size; if (!tie && !far(w0, s)) continue;
-    const v = sk.snap(w0), n = v >= 0 ? sk.nrm(v) : H.Y, p = v >= 0 ? add(sk.at(v), n, -0.0015) : w0; roots.push({ p, d: norm(dirW(H, h.d)), l: h.l, c: Math.abs(h.c), w: tie ? h.t : s * (tiny ? 0.8 : beard ? 1.25 : D.tuft ? 0.95 : 1.22), k: hex(h.k), s: h.s, b: beard, tie, q });
+    if (h.b !== H.id || h.t === undefined) continue; const beard = h.t === 0, tie = h.t > 0 && !D.tuft, w0 = toWorld(H, h.p), q = L(w0); if (!beard && tuck && (tie || q[2] < 0.045 || Math.abs(q[0]) < 0.012)) continue; if (!beard && dressed.on && d.gear?.hat === 6 && !tie) continue; if (!beard && flat && (q[1] > 0.168 || (h.l < 0.03 * f && q[1] > 0.15))) continue; const tiny = h.l < 0.016 * f, s = (beard ? 0.0042 + h.l * 0.04 : tiny ? 0.0052 : D.tuft ?? (h.l < 0.07 * f ? 0.0098 : q[1] > 0.165 ? 0.0086 : 0.0108)) * size; if (!tie && !far(w0, s)) continue;
+    const v = sk.snap(w0), n = v >= 0 ? sk.nrm(v) : H.Y, p = v >= 0 ? add(sk.at(v), n, -0.0015) : w0; roots.push({ p, d: norm(dirW(H, h.d)), l: !beard && tuck ? Math.min(h.l, 0.24 * f) : h.l, c: Math.abs(h.c), w: tie ? h.t : s * (tiny ? 0.8 : beard ? 1.25 : D.tuft ? 0.95 : 1.22), k: hex(h.k), s: h.s, b: beard, tie, q });
   }
   if (!roots.length) return null; const down: V3 = [0, -1, 0], locks: Lock[] = [];
   /** Отводит прядь от лица в стороны. */
@@ -45,13 +49,13 @@ export function sculpt(d: Doc, sk: Skin, light: boolean): THREE.BufferGeometry |
     let b = -1, m = (l.beard ? 0.5 : 1.3) * gap; for (const j of lead) if (locks[j].beard === l.beard) { const q = len(sub(base[j][0], base[i][0])) + Math.abs(locks[j].L - l.L) * 0.1; if (q < m) { m = q; b = j; } } const ph = (b < 0 ? l.s : locks[b].s) * 6.28, curl = roots[i].c, off = sub(base[i][0], b < 0 ? base[i][0] : base[b][0]);
     l.path = base[i].map((p, k) => { const t = k / N; let q = p; if (b >= 0 && b !== i) q = lerp(p, add(base[b][k], off, 1 - 0.72 * t), 0.82 * smooth(0.05, 0.75, t)); return q; });
     for (let s = 0; s < 3; s++) l.path = l.path.map((p, k, a) => (k && k < N ? lerp(p, lerp(a[k - 1], a[k + 1], 0.5), 0.5) : p));
-    if (curl > 0.03) { const T0 = norm(sub(l.path[N], l.path[0])), A = norm(cross(T0, Math.abs(T0[1]) < 0.9 ? [0, 1, 0] : [1, 0, 0])), B = cross(A, T0), cu = smooth(0.6, 1, curl) * smooth(0.16, 0.1, l.L / f), turns = l.L / f * (5 + 8 * curl) + 2.1 * cu, R = Math.min(0.022 * f, l.L * (0.11 + 0.09 * cu)) * curl; l.path = l.path.map((p, k) => { const t = k / N, e = R * smooth(0.02, 0.35, t), a = t * turns * 2.2 + ph * 0.5 + l.s * 0.9; return add(add(p, A, Math.cos(a) * e), B, Math.sin(a) * e); }); }
+    if (curl > 0.03) { const T0 = norm(sub(l.path[N], l.path[0])), A = norm(cross(T0, Math.abs(T0[1]) < 0.9 ? [0, 1, 0] : [1, 0, 0])), B = cross(A, T0), cu = smooth(0.6, 1, curl) * smooth(0.16, 0.1, l.L / f), turns = l.L / f * (5 + (grand ? 4.5 : 8) * curl) + 2.1 * cu, R = Math.min((grand ? 0.03 : 0.022) * f, l.L * (0.11 + 0.09 * cu)) * curl; l.path = l.path.map((p, k) => { const t = k / N, e = R * smooth(0.02, 0.35, t), a = t * turns * 2.2 + ph * 0.5 + l.s * 0.9; return add(add(p, A, Math.cos(a) * e), B, Math.sin(a) * e); }); }
     const r = roots[i], low = !!D.bang && r.q[2] > 0.03; if (!r.b && r.l > 0.05 * f) { l.path = l.path.map((p, k) => (k ? aside(p, r.q[0], r.s, down, low).p : p)); l.path = l.path.map((p, k, a) => (k && k < N ? lerp(p, lerp(a[k - 1], a[k + 1], 0.5), 0.5) : p)); } if (!r.b) l.path = l.path.map((p, k) => { if (!k) return p; p = hit(p, 0.003 * f, balls[0]) ?? p; if (L(p)[1] > 0.07 && len(sub(p, balls[0].c)) < 0.125 * f) { const v = sk.snap(p); if (v >= 0) { const n = sk.nrm(v), e = dot(sub(p, sk.at(v)), n), m = (0.0022 + 0.004 * l.layer) * f * Math.min(1, k / 2); if (e < m) p = add(p, n, m - e); } } return p; });
   });
   const U = [-1, -0.5, 0, 0.5, 1], V = locks.length * (N + 1) * 5, pos = new Float32Array(V * 3), nor = new Float32Array(V * 3), sid = new Float32Array(V * 3), tan = new Float32Array(V * 3), col = new Float32Array(V * 3), inf = new Float32Array(V * 4), idx = new Uint32Array(locks.length * N * 24); let a = 0, x = 0; const C = W([0, 0.11, -0.012]);
   for (const l of locks) {
     const a0 = a, big = l.L / f; for (let k = 0; k <= N; k++) {
-      const t = k / N, p = l.path[k], T = norm(sub(l.path[Math.min(N, k + 1)], l.path[Math.max(0, k - 1)])), up = sub(p, C); up[1] *= p[1] < C[1] ? 0.1 : 1; const O = norm(add(up, T, -dot(up, T))), S = cross(T, O), w = l.w * (0.3 + 0.82 * smooth(0, 0.16, t)) * Math.pow(Math.max(0, 1 - Math.pow(t, l.beard ? 1.3 : 2)), 0.8) * (D.tuft && !l.beard ? 1 - 0.3 * t : 1) * (1 + 0.3 * (l.s - 0.5));
+      const t = k / N, p = l.path[k], T = norm(sub(l.path[Math.min(N, k + 1)], l.path[Math.max(0, k - 1)])), up = sub(p, C); up[1] *= p[1] < C[1] ? 0.1 : 1; const O = norm(add(up, T, -dot(up, T))), S = cross(T, O), w = l.w * (0.3 + 0.82 * smooth(0, 0.16, t)) * Math.pow(Math.max(0, 1 - Math.pow(t, l.beard ? 1.3 : 2)), 0.8) * (big > 0.55 ? 1.25 - 0.6 * smooth(0.45, 1, t) : 1) * (D.tuft && !l.beard ? 1 - 0.3 * t : 1) * (1 + 0.3 * (l.s - 0.5));
       for (const u of U) { pos.set(add(add(p, S, u * w), O, (1 - u * u) * w * 0.42), a * 3); nor.set(norm(add(O, S, u * 0.95)), a * 3); sid.set(mul(S, u), a * 3); tan.set(T, a * 3); col.set(l.k, a * 3); inf.set([t, l.s, l.layer, smooth(0.006, 0.05, big) * l.mana * (l.beard ? 0.7 : 1)], a * 4); a++; }
     }
     for (let k = 0; k < N; k++) for (let u = 0; u < 4; u++) { const q = a0 + k * 5 + u; idx.set([q, q + 1, q + 5, q + 5, q + 1, q + 6], x); x += 6; }

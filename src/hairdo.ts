@@ -33,6 +33,8 @@ export const HAIRDOS: Do[] = [
   { name: 'До лопаток', fall: 0.95, part: 0, make: (q) => ({ l: q.z > 0.03 ? 0.3 : 0.5, d: P2(q), lift: 0.05, curl: 0.12 }) },
   { name: 'Дреды', fall: 0.9, tuft: 0.0125, make: (q) => ({ l: 0.3, d: [q.s * 0.5, 0, -0.8], lift: 0.1, curl: 0.12 }) },
   { name: 'Кудри', fall: 0.25, make: (q) => ({ l: 0.075 + 0.03 * smooth(0.14, 0.2, q.y), d: [q.s * 0.5, 0.2, -0.3], lift: 0.75, curl: 1 }) },
+  { name: 'Грива', fall: 0.35, make: (q) => ({ l: q.y > 0.15 ? 0.13 : 0.15, d: [q.s * 0.75, 0.25 - 1.2 * smooth(0.14, 0.05, q.y), -0.5], lift: 0.5, curl: 0.2 }) },
+  ...([['До бёдер', 0.82, 0.04], ['До бёдер, волны', 0.84, 0.85], ['Ниже бёдер', 1.06, 0.04], ['Ниже бёдер, волны', 1.08, 0.85]] as [string, number, number][]).map(([name, L, c]): Do => ({ name, fall: 0.95, part: 0, make: (q) => ({ l: (q.z > 0.035 ? 0.5 : 1) * L * (0.8 + 0.2 * smooth(0.1, 0.19, q.y)), d: q.z > 0.015 ? [q.s, 0, 0.1] : [q.x * 7, -0.1, -1], lift: c > 0.5 ? 0.09 : 0.04, curl: c }) })),
 ];
 const lips = (q: Q) => (q.x / 0.0265) ** 2 + ((q.y - 0.048) / 0.0095) ** 2 < 1;
 const jaw = (q: Q) => { const x = Math.abs(q.x); return q.z > -0.006 && q.y > -0.02 && q.y < 0.034 + 0.05 * smooth(0.036, 0.062, x); }, mo = (q: Q) => q.z > 0.05 && Math.abs(q.x) < 0.029 && q.y > 0.0555 && q.y < 0.0685;
@@ -44,14 +46,15 @@ export const BEARDS: Do[] = [
   { name: 'Короткая', fall: 0.5, make: (q) => (!lips(q) && (jaw(q) || mo(q)) ? { l: q.y > 0.05 && q.z > 0.05 ? 0.011 : 0.018, d: [q.x * 4, -1, 0.1], lift: mo(q) ? 0.4 : 0.14, curl: 0.15 } : null) },
   { name: 'Полная', fall: 0.5, make: (q) => (!lips(q) && (jaw(q) || mo(q)) ? { l: mo(q) ? 0.015 : 0.055, d: [q.x * (mo(q) ? 30 : 4), -1, 0.2], lift: mo(q) ? 0.42 : 0.22, curl: 0.3 } : null) },
   { name: 'Длинная', fall: 0.5, make: (q) => (!lips(q) && (jaw(q) || mo(q)) ? { l: mo(q) ? 0.019 : 0.1 + 0.1 * smooth(0.04, 0, Math.abs(q.x)), d: [q.x * (mo(q) ? 30 : 2), -1, 0.15], lift: mo(q) ? 0.42 : 0.16, curl: 0.3 } : null) },
+  { name: 'Грива', fall: 0.5, make: (q) => (q.z < 0.062 && q.y < 0.075 && q.z > -0.02 && (Math.abs(q.x) > 0.034 || q.y < 0.026) ? { l: 0.1 + 0.05 * smooth(0.05, 0.01, q.y), d: [q.x * 14, -0.9, -0.25], lift: 0.5, curl: 0.25 } : null) },
 ];
 
 /** Высаживает причёску на кожу головы. tag помечает, чьи это волосы, чтобы менять бороду, не трогая причёску. */
 export function dress(sk: Skin, D: Do, o: { len: number; color: string; curl: number }, seed: number, beard = false): Hair[] {
-  const H = sk.rs.find((r) => r.tag === 'head'), out: Hair[] = []; if (!H) return out; const rnd = random(seed), f = H.len / 0.21 * H.k, q = (p: V3): Q => { const a = toLocal(H, p), x = a[0] / f; return { x, y: a[1] * 0.21, z: a[2] / f, s: x < 0 ? -1 : 1 }; };
+  const H = sk.rs.find((r) => r.tag === 'head'), out: Hair[] = []; if (!H) return out; const rnd = random(seed), f = H.len / 0.21 * H.k, hip = sk.rs.find((r) => r.tag === 'pelvis'), tall = hip ? clamp((H.a[1] - hip.a[1]) / 0.6 / f, 0.5, 1.5) : 1, q = (p: V3): Q => { const a = toLocal(H, p), x = a[0] / f; return { x, y: a[1] * 0.21, z: a[2] / f, s: x < 0 ? -1 : 1 }; };
   const tr: number[] = [], sum: number[] = []; let area = 0, c = toWorld(H, [0, 0.5, 0]); const inside = new Uint8Array(sk.n); for (const i of sk.query(c, 0.16 * f)) if (sk.mask[i] > 0.6 && sk.suit[i] < 0 && !sk.bald[i]) inside[i] = 1;
   for (let t = 0; t < sk.ni; t += 3) { const a = sk.index[t], b = sk.index[t + 1], e = sk.index[t + 2]; if (!inside[a] || !inside[b] || !inside[e]) continue; const A = sk.at(a), k = q(A); if (!beard && k.y < line(k) - 0.004) continue; if (beard && k.y > 0.11) continue; area += len(cross(sub(sk.at(b), A), sub(sk.at(e), A))) / 2; tr.push(t); sum.push(area); }
-  const n = D.tuft ? 900 : beard ? 3600 : 7600, put = (p: V3, dir: V3, N: V3, l: number, lift: number, curl: number, t?: number) => out.push({ b: H.id, p: toLocal(H, p), d: dirL(H, add([dir[0] * (1.05 - lift), dir[1] * (1.05 - lift), dir[2] * (1.05 - lift)], N, 0.12 + lift)), l: l * o.len * f * (0.86 + 0.24 * rnd()), w: 0.00014, c: clamp(curl + o.curl) * (D.ties && !t ? -1 : 1), k: o.color, s: rnd(), t: t ? t * f : beard ? 0 : -1 });
+  const n = D.tuft ? 900 : beard ? 3600 : 7600, put = (p: V3, dir: V3, N: V3, l: number, lift: number, curl: number, t?: number) => out.push({ b: H.id, p: toLocal(H, p), d: dirL(H, add([dir[0] * (1.05 - lift), dir[1] * (1.05 - lift), dir[2] * (1.05 - lift)], N, 0.12 + lift)), l: l * o.len * f * (l > 0.55 ? tall : 1) * (l > 0.55 ? 0.76 + 0.3 * rnd() : 0.86 + 0.24 * rnd()), w: 0.00014, c: clamp(curl + o.curl) * (D.ties && !t ? -1 : 1), k: o.color, s: rnd(), t: t ? t * f : beard ? 0 : -1 });
   const taken: V3[] = []; for (let k = 0; k < n && tr.length; k++) {
     const x = rnd() * area; let l = 0, h = sum.length - 1; while (l < h) { const m = (l + h) >> 1; sum[m] < x ? (l = m + 1) : (h = m); } const t = tr[l], a = sk.index[t]; let u = rnd(), v = rnd(); if (u + v > 1) { u = 1 - u; v = 1 - v; }
     const A = sk.at(a), p = add(add(A, sub(sk.at(sk.index[t + 1]), A), u), sub(sk.at(sk.index[t + 2]), A), v), Nn = sk.nrm(a), z = q(p); if (Math.abs(z.x) > 0.06 && Math.hypot(z.y - 0.1, (z.z + 0.006) * 1.3) < 0.029) continue; if (!beard && z.y < line(z)) continue;

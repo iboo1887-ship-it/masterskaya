@@ -68,6 +68,8 @@ export const artSkin = (wu: U) => art({ ...skinU, ...wu }, SKV, SKB, 'varying ve
 export const artHorn = (u: U) => art(u, 'attribute float glow; varying float vG;', 'vG=glow;', 'varying float vG; uniform vec3 hT; uniform float hG;', 'gG=hT*vG*hG*2.;', '0.', THREE.FrontSide, true);
 /** Ткань в рисунке. */
 export const artCloth = (a: { value: any }, b: { value: any }) => art({ uC: a, uL: b }, 'varying vec3 vP;', 'vP=position;', 'uniform vec3 uC,uL; varying vec3 vP;', 'diffuseColor.rgb=(gl_FrontFacing?uC:uL)*(.9+.25*step(.5,vn(vP*26.)));', '0.', THREE.DoubleSide);
+/** Деталь со своим цветом в каждой точке. */
+export const artTint = () => art({}, 'attribute vec3 color; varying vec3 vT;', 'vT=color;', 'varying vec3 vT;', 'diffuseColor.rgb=vT*1.15;', '0.', THREE.DoubleSide);
 /** Простая поверхность сцены: подставка и кристаллы. */
 export const artPlain = (c: string, crystal = false) => art({ uC: C(c) }, 'varying vec3 vP;', 'vP=position;', 'uniform vec3 uC; varying vec3 vP;', crystal ? 'diffuseColor.rgb=pA*.55; float y=vP.y*.5+.5; gG=mix(pB*.5,pA*1.5,y)*(.25+uG*1.1);' : 'diffuseColor.rgb=uC*pM;', '1.');
 

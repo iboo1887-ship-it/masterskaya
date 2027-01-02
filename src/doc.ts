@@ -36,6 +36,7 @@ export interface Doc {
   face: Record<string, number>; cloth: Record<string, number>;
   skin: Record<string, number>; hair: Record<string, number>; eyes: Record<string, number>; colors: Record<string, string>;
   hero: { race: number; type: number; job: number; hair: number; beard: number; horns: number; tusks: number; face?: number; pose?: number; wear?: number };
+  gear: Record<string, number>;                  // шляпа, плащ, маска, обувь, оружие, тип магии
   body: Record<string, number>; horn: Record<string, number>;
   marks: Record<string, number>;                 // брови, макияж, щетина, татуировки, шрамы
   pal: string; look: Record<string, number>;      // стиль: палитра, грани, контур, свечение

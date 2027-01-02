@@ -3,6 +3,7 @@ import { add, cross, dot, norm, rotate, sub, type V3 } from './math';
 import type { Doc } from './doc';
 import type { Skin } from './skin';
 import { away, dirW, rest, tree, type Rest } from './skeleton';
+import { holds } from './gear';
 
 type Step = [string, V3, number]; // кость, ось, градусы
 const X: V3 = [1, 0, 0], Y: V3 = [0, 1, 0], Z: V3 = [0, 0, 1];
@@ -17,10 +18,22 @@ export const POSES: { name: string; steps: Step[] }[] = [
 ];
 /** Кости в выбранной позе. Существа с другим числом конечностей просто пропускают чужие шаги. */
 const SPREAD: Step[] = [['uarmL', Z, 20], ['uarmR', Z, -20]];
+/** Рука с оружием сгибается по-своему, а пальцы сжимаются в кулак. */
+function hold(d: Doc, main: Step[]): Step[] {
+  const h = holds(d), out: Step[] = []; if (!h.r && !h.l) return main; const mine = (s: 'L' | 'R') => new RegExp(`^(uarm|farm|hand|f\\d[ab]|th[ab])${s}$`), busy = (['L', 'R'] as const).filter((s) => (s === 'L' ? h.l : h.r)); out.push(...main.filter(([id]) => !busy.some((s) => mine(s).test(id))));
+  for (const s of busy) { const q = s === 'L' ? 1 : -1, up = (s === 'L' ? h.l : h.r) === 'up'; out.push(['uarm' + s, Z, q * (up ? 4 : -2)], ['uarm' + s, X, up ? -14 : 6], ['farm' + s, X, up ? -66 : -24], ...fist(s, up ? 62 : 58), ['tha' + s, 'P' as any, 30], ['thb' + s, 'P' as any, 40]); } return out;
+}
+/** Шесть рук: вторая пара раскрыта шире и чуть впереди, третья опущена к бёдрам. */
+function more(main: Step[], i: number): Step[] {
+  const out: Step[] = [], arm = /^(uarm|farm|hand|f\d|th)/, base: Step[] = i < 0 ? [['uarmL', Z, 24], ['uarmR', Z, -24]] : main.filter(([id]) => arm.test(id)).map(([id, a, g]): Step => [id, a, g * 0.35]); if (i < 0) out.push(...base);
+  for (const n of ['2', '3']) { const t = n === '2', q = i < 0 ? 0 : 1; if (i >= 0) for (const [id, a, g] of base) out.push([id + n, a, g]); out.push(['uarmL' + n, Z, i < 0 ? (t ? 22 : 0) : t ? 17 : -3], ['uarmR' + n, Z, i < 0 ? (t ? -22 : 0) : t ? -17 : 3], ['uarmL' + n, X, q * (t ? -20 : 12)], ['uarmR' + n, X, q * (t ? -26 : 14)], ['farmL' + n, X, q * (t ? -58 : -20)], ['farmR' + n, X, q * (t ? -66 : -22)], ['farmL' + n, Z, q * (t ? -12 : 0)], ['farmR' + n, Z, q * (t ? 12 : 0)]); for (const s of ['L', 'R']) for (let k = 0; k < 4; k++) if (q) out.push([`f${k}a${s}${n}`, 'P' as any, 20], [`f${k}b${s}${n}`, 'P' as any, 22]); }
+  return out;
+}
 /** Поза -1: руки отведены, чтобы кожа кистей не слипалась с бёдрами, пока строится. */
 export function posed(d: Doc, i: number): Rest[] {
   const c: Doc = { ...d, bones: structuredClone(d.bones) };
-  for (const [id, ax, deg] of i < 0 ? SPREAD : POSES[i]?.steps ?? []) { const b = c.bones.find((x) => x.id === id); if (!b) continue; const k: V3 = (ax as any) === 'P' ? norm(cross(b.dir, [-(b.side || 1), 0, 0])) : ax, a = deg * Math.PI / 180; for (const x of tree(c, id)) { x.dir = rotate(x.dir, k, a); x.ref = rotate(x.ref, k, a); if (x.id !== id) x.off = rotate(x.off, k, a); } }
+  const main = i < 0 ? SPREAD : POSES[i]?.steps ?? [], many = d.bones.some((b) => b.id === 'uarmL2'), held = i < 0 ? main : hold(d, main), steps = many ? [...held, ...more(held, i)] : held;
+  for (const [id, ax, deg] of steps) { const b = c.bones.find((x) => x.id === id); if (!b) continue; const k: V3 = (ax as any) === 'P' ? norm(cross(b.dir, [-(b.side || 1), 0, 0])) : ax, a = deg * Math.PI / 180; for (const x of tree(c, id)) { x.dir = rotate(x.dir, k, a); x.ref = rotate(x.ref, k, a); if (x.id !== id) x.off = rotate(x.off, k, a); } }
   return rest(c);
 }
 /** Точка под мышкой ближе к плечу, но принадлежит боку. Больше нуля: это бок. */

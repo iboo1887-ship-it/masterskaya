@@ -4,7 +4,8 @@ import { NOISE, patch, skinU } from './shaders';
 import { plan } from './face';
 import { palette } from './art';
 import type { Doc } from './doc';
-import { wearU } from './wear';
+import { STAIN, wearU } from './wear';
+import { human } from './beast';
 import type { Rest } from './skeleton';
 
 export const TATS = ['Нет', 'Слёзы маны', 'Третий глаз', 'Клыки', 'Схема', 'Ветви', 'Маска', 'Полосы', 'Руны', 'Корона'];
@@ -12,17 +13,18 @@ export const SCARS = ['Нет', 'Через глаз', 'По щеке', 'Ког�
 const V = (n: number) => ({ value: n }), K = (c = '#000') => ({ value: new THREE.Color(c) });
 export const faceU = {
   hA: { value: new THREE.Vector3(0, 9, 0) }, hM: { value: new THREE.Matrix3() }, hF: V(1), fEye: { value: new THREE.Vector4() }, fOpen: { value: new THREE.Vector3() }, fMouth: { value: new THREE.Vector4() }, fBrow: { value: new THREE.Vector4() },
-  cLip: K(), cBrow: K(), cLiner: K(), cTat: K(), mLip: V(0), mLiner: V(0), mShade: V(0), mBlush: V(0.5), mStub: V(0), mAge: V(0), mTat: V(0), mScar: V(0), mTatG: V(0), mSide: V(0), uOn: V(0), pS: V(0), uCrack: V(0), uHalf: V(0), pH: K(), uGlow: V(0.6), cA: K(), cHair: K(), uScalp: V(0),  mArm: V(0), uNeckY: V(9),
+  cLip: K(), cBrow: K(), cLiner: K(), cTat: K(), mLip: V(0), mLiner: V(0), mShade: V(0), mBlush: V(0.5), mStub: V(0), mAge: V(0), mTat: V(0), mScar: V(0), mTatG: V(0), mSide: V(0), uOn: V(0), pS: V(0), uCrack: V(0), uHalf: V(0), pH: K(), uGlow: V(0.6), cA: K(), cHair: K(), uScalp: V(0),  mArm: V(0), uNeckY: V(9), uFur: V(0), uPat: V(0), uGol: V(0), cPat: K(), cPlate: K(),
 };
 export function setLive(d: Doc, H?: Rest) {
   const u = faceU, P = plan(d.face, d.eyes), M = d.marks, c = d.colors; u.uOn.value = H && d.face.on ? 1 : 0; if (H) { const f = H.len / 0.21 * H.k; u.hA.value.set(...H.a); u.hM.value.set(...H.X, ...H.Y, ...H.Z); u.hF.value = f; u.uNeckY.value = H.a[1] - 0.05; }
-  const hs = d.hero.race >= 0 ? d.hero.hair : 0; u.uScalp.value = !hs ? 0 : hs === 13 ? 0.55 : 1; u.cHair.value.set(c.hair).multiplyScalar(0.9).lerp(new THREE.Color(c.b || palette(d.pal).b).multiplyScalar(0.55), d.look.hair * 0.55);
+  const hs = d.hero.race >= 0 ? d.hero.hair : 0; u.uScalp.value = !hs ? 0 : hs === 17 ? 0.55 : 1; u.cHair.value.set(c.hair).multiplyScalar(0.9).lerp(new THREE.Color(c.b || palette(d.pal).b).multiplyScalar(0.55), d.look.hair * 0.55);
   u.fEye.value.set(P.ex, P.ey, P.ow, P.oh); u.fOpen.value.set(P.tilt, P.ez, P.r); u.fMouth.value.set(P.my, P.mw, P.lip, P.smile); u.fBrow.value.set(P.by, M.browW, M.browA, M.browD); u.cLip.value.set(c.lip); u.cBrow.value.set(c.brow); u.cLiner.value.set(c.liner); u.cTat.value.set(c.tat);
+  { const man = human(d.face); if (!man) { u.fMouth.value.set(0.05, 0.0001, 0.0001, 0); u.fBrow.value.w = 0; } if (d.face.golem > 0) u.fEye.value.y = 9; u.uFur.value = d.skin.fur ?? 0; u.uPat.value = d.skin.pat ?? 0; u.uGol.value = d.face.golem ?? 0; u.cPat.value.set(c.pat); u.cPlate.value.set(c.plate); }
   u.mLip.value = M.lip; u.mLiner.value = M.liner; u.mShade.value = M.shade; u.mBlush.value = M.blush; u.mStub.value = M.stubble; u.mAge.value = d.skin.wrinkles; u.mTat.value = M.tat; u.mScar.value = M.scar; u.mTatG.value = M.tatGlow; u.mSide.value = M.scarSide; u.mArm.value = M.arm; u.uCrack.value = d.look.cracks; u.uHalf.value = d.look.half; u.pH.value.set(c.half); u.uGlow.value = d.look.glow;
 }
 
 const FACEFN = `
-uniform vec3 hA,cHair,cLip,cBrow,cLiner,cTat,fOpen,pH,cA; uniform mat3 hM; uniform vec4 fEye,fMouth,fBrow; uniform float hF,mLip,mLiner,mShade,mBlush,mStub,mAge,mTat,mScar,mTatG,mSide,uOn,uScalp,uCrack,uHalf,uGlow,mArm,uNeckY;
+uniform vec3 cPat,cPlate; uniform float uFur,uPat,uGol; uniform vec3 hA,cHair,cLip,cBrow,cLiner,cTat,fOpen,pH,cA; uniform mat3 hM; uniform vec4 fEye,fMouth,fBrow; uniform float hF,mLip,mLiner,mShade,mBlush,mStub,mAge,mTat,mScar,mTatG,mSide,uOn,uScalp,uCrack,uHalf,uGlow,mArm,uNeckY;
 float seg(vec2 p,vec2 a,vec2 b){ vec2 q=p-a,r=b-a; return length(q-r*clamp(dot(q,r)/dot(r,r),0.,1.)); }
 float gs(vec2 p,vec2 c,vec2 s){ vec2 q=(p-c)/s; return exp(-dot(q,q)); }
 /* рисунки на лице: расстояние до линии в миллиметрах, меньше нуля внутри */
@@ -39,7 +41,7 @@ float tattoo(int t,vec3 q){ vec2 p=q.xy*1000.; float x=abs(p.x), y=p.y; vec2 m=v
   return d; }`;
 
 export const liveSkin = () => patch(new THREE.MeshPhysicalMaterial({ vertexColors: true, roughness: 0.5, clearcoat: 0, sheen: 0.35, sheenRoughness: 0.45, sheenColor: new THREE.Color('#e9b9a8'), ior: 1.42, side: THREE.DoubleSide }), { ...skinU, ...faceU, ...wearU }, 'attribute vec4 wear; varying vec4 vW; attribute float mask,ao,suit,lum; attribute vec4 root; varying vec4 vR; varying float vL,vM,vAo,vSu; varying vec3 vP;', 'vW=wear; vL=lum; vR=root; vM=mask; vAo=ao; vSu=suit; vP=position; transformed+=objectNormal*max(.0028*smoothstep(-.02,.25,suit),max(max(.010*smoothstep(-.05,.30,wear.x),.0042*smoothstep(-.05,.25,wear.y)),max(.0085*smoothstep(-.05,.30,wear.z),.0042*smoothstep(-.05,.25,wear.w))));',
-  'varying vec4 vW,vR; uniform vec3 cCoat,cLin,cTrim,cBoot,cPants; varying float vL,vM,vAo,vSu; varying vec3 vP; uniform vec3 u_cloth,u_mana; uniform float u_pores,u_gloss,u_veins,u_freckles,u_scales,u_see; uniform vec4 u_brush; float gW,gLe; vec3 gE;' + FACEFN, `
+  STAIN + 'varying vec4 vW,vR; uniform vec3 cCoat,cLin,cTrim,cBoot,cPants; varying float vL,vM,vAo,vSu; varying vec3 vP; uniform vec3 u_cloth,u_mana; uniform float u_pores,u_gloss,u_veins,u_freckles,u_scales,u_see; uniform vec4 u_brush; float gW,gLe; vec3 gE;' + FACEFN, `
   float rag=vn(vP*120.)*.6+vn(vP*310.)*.4, e=vM-.5+(rag-.5)*.28; if(e<0.) discard; if(u_see<.99&&h13(floor(gl_FragCoord.xyz*vec3(1.,1.,0.))+3.)>u_see) discard;
   float dist=length(vViewPosition), fine=smoothstep(2.2,.35,dist), su=max(step(0.,vSu),step(0.,max(max(vW.x,vW.y),max(vW.z,vW.w)))); vec3 sk=diffuseColor.rgb; float lumi=dot(sk,vec3(.3,.6,.1)); gW=0.; gE=vec3(0.); gH=0.;
   float big=vn(vP*17.), mid=vn(vP*64.), sm=vn(vP*210.); sk*=1.+(big-.5)*.10+(mid-.5)*.07+(sm-.5)*.05*fine; sk*=mix(vec3(1.),vec3(1.04,.95,.93),smoothstep(.45,.8,vn(vP*29.+5.)));
@@ -53,6 +55,14 @@ export const liveSkin = () => patch(new THREE.MeshPhysicalMaterial({ vertexColor
   ip=floor(vP*31.); fp=fract(vP*31.); sk*=1.-.55*smoothstep(.055,.03,length(fp-h33(ip)*.6-.2))*step(.955,h13(ip+2.));
   float vein=smoothstep(.05,.0,abs(vn(vP*vec3(30.,13.,30.)+vn(vP*18.)*1.5)-.5))*u_veins*(1.-inH); sk=mix(sk,sk*vec3(.74,.84,1.),vein*.5);
   float ed=0.; if(u_scales>.005){ vec2 cl=cell(vP*vec3(82.,64.,82.)*(inH>.5?1.25:1.)); ed=mix(.72,smoothstep(.02,.24,cl.y-cl.x),smoothstep(4.6,1.6,dist)); float k=u_scales*(1.-.75*gs(f,vec2(.03,.07),vec2(.03,.05))*fr); sk*=mix(1.,mix(.42,1.14,ed),k); gH+=ed*k*.0030*smoothstep(2.,.5,dist); gW+=.12*k*ed*smoothstep(1.6,.5,dist)-.08*k; }
+  if(uFur>.01){ vec3 fp2=inH>.5?vec3(q*vec3(1.,1.,.8)):vP; float body=1.-inH; vec3 w=fp2+(vec3(vn(vP*22.),vn(vP*22.+5.),vn(vP*22.+9.))-.5)*.02; float pm=0.;
+    if(uPat>.5&&uPat<1.5){ vec2 c1=cell(w*(inH>.5?62.:21.)); float ring=smoothstep(.50,.42,c1.x)*smoothstep(.20,.28,c1.x+(vn(vP*60.)-.5)*.25); pm=inH>.5?smoothstep(.34,.26,c1.x):max(ring,smoothstep(.10,.06,c1.x)*.0); sk=mix(sk,sk*vec3(.78,.62,.48),body*smoothstep(.28,.2,c1.x)*.6); }
+    if(uPat>1.5&&uPat<2.5){ float a=w.y*(inH>.5?150.:58.)+(vn(w*9.)-.5)*9.+(inH>.5?ax*80.:abs(w.x)*14.); pm=smoothstep(.45,.8,sin(a)+(vn(vP*40.)-.5)*.5)*mix(1.,smoothstep(.012,.03,ax),inH*step(.05,q.z)); }
+    if(uPat>2.5&&uPat<3.5){ vec2 c1=cell(w*(inH>.5?95.:38.)); pm=smoothstep(.30,.22,c1.x); }
+    pm*=1.-fr*max(smoothstep(.085,.07,q.y)*.8,smoothstep(.026,.018,length(f-fEye.xy))); sk=mix(sk,cPat,pm*.88);
+    float st=vn(vec3(vP.x*820.,vP.y*120.,vP.z*820.)), s3=vn(vec3(vP.x*260.,vP.y*46.,vP.z*260.)); sk*=1.+uFur*((st-.5)*.55*fine+(s3-.5)*.42); gH+=uFur*(st*.0009*fine+s3*.0011); gW-=.16*uFur; }
+  if(uGol>.5){ float scr=vn(vP*vec3(30.,160.,30.)), pit=vn(vP*260.); if(inH>.5){ vec3 mt=cPlate*(.55+.45*mid+.22*scr); mt=mix(mt,vec3(.10,.055,.03),smoothstep(.55,.8,vn(vP*24.))*.45); sk=mt*mix(.35,1.,smoothstep(.1,.9,vAo)); gW+=.26; gH+=(pit-.5)*.0005-smoothstep(.7,.9,scr)*.0005; }
+    else { vec3 a3=vP*vec3(58.,3.2,58.); float n1=vn(a3+vn(vP*5.)*.7), rd=abs(sin(n1*13.)), gr=smoothstep(.34,.0,rd); float wv=.5+.5*sin((vP.y+vP.x*.4)*900.+n1*40.); sk*=(.38+.62*rd)*(.86+.2*wv*fine); sk=mix(sk,vec3(.012,.012,.016),gr*.9); float on=smoothstep(.055,.02,abs(vn(vP*vec3(15.,4.,15.)+21.)-.5))*smoothstep(.50,.60,vn(vP*vec3(6.,3.,6.)+11.))*(1.-.6*gr); sk=mix(sk,u_mana*.5,on); gE+=u_mana*on*(.5+2.6*uGlow); gH+=rd*.0026+wv*.0002*fine; gW+=.16; } }
   if(fr>0.){
     /* губы */ float mx=ax/fMouth.y, my=q.y-fMouth.x-fMouth.w*mx*mx, bow=1.-.20*exp(-mx*mx*60.)+.10*exp(-pow((mx-.24)*6.,2.)), up=.0074*fMouth.z*bow*sqrt(max(0.,1.-pow(mx,1.7))), lo=.0102*fMouth.z*pow(max(0.,1.-pow(mx,2.1)),.62);
     float lp=mx<1.?smoothstep(-.0010,.0007,min(up-my,my+lo)):0.; lp*=step(.055,q.z); float ln=vn(vec3(q.x*1100.,q.y*160.,1.)); vec3 lc=mix(sk*vec3(1.02,.60,.60),sk*vec3(.92,.50,.52),smoothstep(0.,.004,my)); lc=mix(lc,cLip*(.8+.35*big),mLip); sk=mix(sk,lc*(.9+.2*(ln-.3)*smoothstep(.7,.3,dist)),lp*.92); gW+=lp*(.16+.30*mLip); gH+=lp*(ln-.5)*.00035*smoothstep(.7,.3,dist); sk*=1.-.55*exp(-pow(my/.0009,2.))*smoothstep(1.,.8,mx)*step(.055,q.z);
@@ -75,7 +85,7 @@ export const liveSkin = () => patch(new THREE.MeshPhysicalMaterial({ vertexColor
   if(uCrack>.01){ vec3 w3=vP*7.5+(vec3(vn(vP*16.),vn(vP*16.+9.),vn(vP*16.+17.))-.5)*.9; vec2 cl=cell(w3); float w=cl.y-cl.x, on=smoothstep(.62-.5*uCrack,.72-.5*uCrack,vn(vP*3.1+3.))*(1.-su)*(uHalf>.5?hf:1.); float l=(1.-smoothstep(.018,.034,w))*on; sk=mix(sk,u_mana*.5,l); gE+=u_mana*l*(.35+2.8*uGlow)+u_mana*(1.-smoothstep(.0,.25,w))*on*.10*uGlow; gH-=(1.-smoothstep(.02,.08,w))*on*.0016; }
   float raw=smoothstep(.13,.0,e); sk=mix(sk,vec3(.42,.035,.03),raw*.9); if(!gl_FrontFacing) sk=vec3(.20,.04,.04);
   float pr=vn(vP*vec3(950.,900.,950.)), po=smoothstep(.55,.95,vn(vP*620.+3.)); gH+=(pr*.22-po*.32)*u_pores*.00034*fine*(1.-.6*(1.-fr)*inH)+mid*.0005*u_pores+vein*.0012-raw*.004; gW+=.07*gs(q.xy,vec2(0.,.09),vec2(.012,.05))*fr+.05*gs(q.xy,vec2(0.,.155),vec2(.035,.02))*fr;
-  /* ткань */ vec3 wv=vP*vec3(1.,1.,1.)*1500.; float knit=sin(wv.x+wv.z)*sin(wv.y), fold=vn(vP*vec3(14.,6.,14.)), cn=vn(vP*vec3(160.,34.,160.)); vec3 cl2=u_cloth*(.80+.22*fold+.12*cn+.05*knit*fine)*mix(.45,1.,vAo)*(1.-.45*smoothstep(.30,.04,abs(vSu-.17))); float trim=su*(1.-step(.30,vSu)); cl2=mix(cl2,u_cloth*1.7+.05,trim*.55); sk=mix(sk,cl2,su); gH=mix(gH,fold*.0042+cn*.0009+knit*.00006*fine+trim*.0008,su); gLe=0.; { float cr=vn(vP*vec3(34.,17.,34.)), gn=vn(vP*420.), c2=vn(vP*vec3(90.,46.,90.)); vec3 lc=sk; float ld=-1.; if(vW.y>0.){ lc=cPants*(.72+.42*cr+.10*knit*fine); ld=vW.y; gLe=.35; } if(vW.z>0.){ lc=cBoot*(.7+.6*cr); ld=vW.z; gLe=1.; } if(vW.w>0.){ lc=cBoot*(.85+.6*cr); ld=vW.w; gLe=1.; } if(vW.x>0.){ lc=cCoat*(.72+.5*cr); ld=vW.x; gLe=1.; } if(ld>0.){ float tr=smoothstep(.62,.52,ld), sm=smoothstep(.05,.02,abs(ld-.95))*step(.5,fract((vP.y+vP.x+vP.z)*130.)); lc=mix(lc,cTrim*.55,tr*(vW.x>0.?.85:.25)); lc=mix(lc,cTrim*.5,sm*.6*fine); lc*=mix(.55,1.,smoothstep(.0,.18,ld))*mix(.5,1.,vAo); sk=lc; gH=cr*.0022*gLe+c2*.0008+gn*.00018*fine+tr*.0008; } }
+  /* ткань */ vec3 wv=vP*vec3(1.,1.,1.)*1500.; float knit=sin(wv.x+wv.z)*sin(wv.y), fold=vn(vP*vec3(14.,6.,14.)), cn=vn(vP*vec3(160.,34.,160.)); vec3 cl2=u_cloth*(.80+.22*fold+.12*cn+.05*knit*fine)*mix(.45,1.,vAo)*(1.-.45*smoothstep(.30,.04,abs(vSu-.17))); float trim=su*(1.-step(.30,vSu)); cl2=mix(cl2,u_cloth*1.7+.05,trim*.55); sk=mix(sk,cl2,su); gH=mix(gH,fold*.0042+cn*.0009+knit*.00006*fine+trim*.0008,su); gLe=0.; { float cr=vn(vP*vec3(34.,17.,34.)), gn=vn(vP*420.), c2=vn(vP*vec3(90.,46.,90.)); vec3 lc=sk; float ld=-1.; if(vW.y>0.){ lc=stain(cPants*(.72+.42*cr+.10*knit*fine),vP); ld=vW.y; gLe=.35*(1.-.8*min(1.,uSoft)); } if(vW.z>0.){ lc=cBoot*(.7+.6*cr); ld=vW.z; gLe=1.; } if(vW.w>0.){ lc=cBoot*(.85+.6*cr); ld=vW.w; gLe=1.; } if(vW.x>0.){ lc=stain(cCoat*(.72+.5*cr),vP); ld=vW.x; gLe=1.-.85*min(1.,uSoft); } if(ld>0.){ float tr=smoothstep(.62,.52,ld), sm=smoothstep(.05,.02,abs(ld-.95))*step(.5,fract((vP.y+vP.x+vP.z)*130.)); lc=mix(lc,cTrim*.55,tr*(vW.x>0.?.85:.25)); lc=mix(lc,cTrim*.5,sm*.6*fine); lc*=mix(.55,1.,smoothstep(.0,.18,ld))*mix(.5,1.,vAo); sk=lc; gH=cr*.0022*gLe+c2*.0008+gn*.00018*fine+tr*.0008; } }
   diffuseColor.rgb=sk; if(u_brush.w>0.){ float bd=length(vP-u_brush.xyz)/u_brush.w; diffuseColor.rgb=mix(diffuseColor.rgb,vec3(1.,.72,.3),smoothstep(.05,.0,abs(bd-1.))*.85); }`,
   [['#include <roughnessmap_fragment>', 'float roughnessFactor=clamp(mix(.66,.36,u_gloss)+(vn(vP*300.)-.5)*.10-gW-u_scales*.10-raw*.3,.16,1.); roughnessFactor=mix(roughnessFactor,mix(.86,.40+.16*vn(vP*60.),gLe),su);'],
    ['#include <emissivemap_fragment>', 'totalEmissiveRadiance+=gE;'],

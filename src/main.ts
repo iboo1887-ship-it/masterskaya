@@ -7,7 +7,7 @@ import { FEET, HANDS, PARTS, addTail, anchor, copy, dirL, dirW, fingers, get, gr
 import { BUILDS, ZONES, base, baseMuscles, facts, mirrored, tuned } from './muscle';
 import { coat, plant, type Coat } from './skin';
 import { HAIRDOS } from './hairdo';
-import { FACES, RACES, TYPES, build, chance, grow, makeHero } from './auto';
+import { FACES, RACES, TYPES, build, chance, grow, makeHero, stock, enlist } from './auto';
 import { MeshoptSimplifier } from 'meshoptimizer';
 import { PALETTES, palette } from './art';
 import { btn, color, h, slider, unit } from './ui';
@@ -50,7 +50,7 @@ const wait = h('div', { class: 'wait', hidden: true, role: 'status' }); document
 const view = new Scene(cv); view.faceted = faceted; const fit = () => view.size(innerWidth, innerHeight); addEventListener('resize', () => { fit(); if (ready0) setMode(mode); }); fit(); let ready0 = false; setTimeout(() => (ready0 = true), 4000);
 
 // ---------- герой ----------
-let mode: 'hero' | 'lab' = store.doc.hero.race >= 0 ? 'hero' : 'lab', part: Part = 'race'; const group0 = { face: 'Форма' };
+let mode: 'hero' | 'lab' = store.doc.hero.race >= 0 ? 'hero' : 'lab', part: Part = 'race'; const group0 = { face: 'Форма', gear: 'Голова' };
 const ctx: Ctx = {
   d: () => store.doc, redraw: () => draw(), height: () => view.height(), group: group0, look: () => { view.look2(store.doc); view.style(store.doc); }, save: () => light(), eyes: () => view.buildEyes(store.doc), horns: () => view.buildHorns(store.doc),
   form: () => void (async () => { await busy('Леплю…'); store.commit(); rebuild(); draw(); ready(); })(),
@@ -58,9 +58,9 @@ const ctx: Ctx = {
   hero: (r, t) => void remake(r, t),
 };
 /** Новое тело, а лицо, причёска, цвета и одежда остаются, если раса та же. */
-async function remake(r: number, t: number, dress = false) { await busy(RACES[r].name + '…'); const o = store.doc, d = makeHero(r, t, tall); if (o.hero.race === r) { const fem = d.face.fem, lim = TYPES[t].fem > 0.6; for (const k of ['face', 'marks', 'colors', 'look', 'horn', 'skin', 'eyes'] as const) Object.assign(d[k], o[k]); d.face.fem = fem; if (lim) { d.hero.beard = 0; d.marks.stubble = 0; } d.pal = o.pal; if (TYPES[o.hero.type].fem > 0.6 === lim) { d.hero.hair = o.hero.hair; d.hair = { ...o.hair }; if (!lim) d.hero.beard = o.hero.beard; } d.hero.horns = o.hero.horns; d.hero.tusks = o.hero.tusks; d.hero.face = o.hero.face; if (!dress) { d.hero.wear = o.hero.wear; d.hero.pose = o.hero.pose; } if (o.name !== RACES[r].name) d.name = o.name; } d.hero.job = o.hero.job; await finish(d); }
-async function finish(d: Doc) { store.doc = d; view.build(d); view.buildSkin(d); grow(d, view.skin!, true); view.buildHair(d); skinOld = false; nm.value = d.name; for (const k in on) on[k as Layer] = true; msel = null; unit.k = d.size; store.commit(); view.style(d); marks(); draw(); view.close(part === 'race' || part === 'body' || part === 'job' || part === 'wear' || part === 'light' ? 'full' : 'head'); ready(); }
-const NEAR: Record<Part, 'full' | 'bust' | 'head' | 'eyes'> = { race: 'full', body: 'full', face: 'head', hair: 'head', eyes: 'eyes', skin: 'head', marks: 'head', horns: 'bust', wear: 'full', job: 'full', light: 'bust' };
+async function remake(r: number, t: number, dress = false) { await busy(RACES[r].name + '…'); const o = store.doc, d = makeHero(r, t, tall); if (o.hero.race === r) { const fem = d.face.fem, lim = TYPES[t].fem > 0.6; for (const k of ['face', 'marks', 'colors', 'look', 'horn', 'skin', 'eyes'] as const) Object.assign(d[k], o[k]); d.face.fem = fem; if (lim) { d.hero.beard = 0; d.marks.stubble = 0; } d.pal = o.pal; if (TYPES[o.hero.type].fem > 0.6 === lim) { d.hero.hair = o.hero.hair; d.hair = { ...o.hair }; if (!lim) d.hero.beard = o.hero.beard; } d.hero.horns = o.hero.horns; d.hero.tusks = o.hero.tusks; d.hero.face = o.hero.face; if (!dress) { d.hero.wear = o.hero.wear; d.hero.pose = o.hero.pose; } d.gear = { ...o.gear }; if (o.name !== RACES[r].name) d.name = o.name; } if (o.hero.race !== r && o.hero.race >= 0 && !dress && !stock(o)) { d.hero.wear = o.hero.wear || d.hero.wear; d.gear = { ...o.gear, shoes: d.gear.shoes ?? (o.hero.race === 10 ? 0 : o.gear.shoes) }; for (const k of ['coat', 'lining', 'pants', 'boot', 'trim', 'hat', 'mask', 'cape', 'capeL']) d.colors[k] = o.colors[k]; d.hero.job = o.hero.job; } if (o.hero.race === r) d.hero.job = o.hero.job; await finish(d); }
+async function finish(d: Doc) { store.doc = d; view.build(d); view.buildSkin(d); grow(d, view.skin!, true); view.buildHair(d); skinOld = false; nm.value = d.name; for (const k in on) on[k as Layer] = true; msel = null; unit.k = d.size; store.commit(); view.style(d); marks(); draw(); view.close(part === 'race' || part === 'body' || part === 'job' || part === 'wear' || part === 'gear' || part === 'arms' || part === 'light' ? 'full' : 'head'); ready(); }
+const NEAR: Record<Part, 'full' | 'bust' | 'head' | 'eyes'> = { race: 'full', body: 'full', face: 'head', hair: 'head', eyes: 'eyes', skin: 'head', marks: 'head', horns: 'bust', wear: 'full', gear: 'full', arms: 'full', job: 'full', light: 'bust' };
 function setMode(m: 'hero' | 'lab') { mode = m; if (view.posing !== (m === 'hero')) { view.posing = m === 'hero'; skinOld = true; } document.body.classList.toggle('hero', m === 'hero'); const small = innerWidth < 821; view.offset(m === 'hero' && !small ? -210 : 0, m === 'hero' && small ? Math.round(innerHeight * 0.2) : 0); if (m === 'hero') { view.brush(null); if (D().hero.race < 0) { void finish(makeHero(0, 0, tall)); return; } step = 'skin'; kt = 'skin'; see = 1; for (const k in on) on[k as Layer] = true; if (!view.skin || skinOld) rebuild(); view.close(NEAR[part]); } else { if (skinOld) rebuild(); go('skin'); view.frame('all'); } marks(); draw(); }
 
 // ---------- состояние ----------
@@ -244,4 +244,4 @@ function overlay() {
   if (svg.innerHTML !== s) svg.innerHTML = s;
 }
 if (mode === 'hero' && !store.doc.bones.length) store.doc = begin(); view.wake(); view.tick(); await busy('Собираю героя…'); view.posing = mode === 'hero' || firstRun; if (firstRun) { mode = 'hero'; await finish(makeHero(0, 0, tall)); } else if (outdated) await remake(store.doc.hero.race, store.doc.hero.type, true); else rebuild(); setMode(mode); ready(); view.gl.setAnimationLoop(() => { if (view.tick() && (step === 'bones' || step === 'muscles')) overlay(); });
-if (import.meta.env.DEV) Object.assign(window, { lab: { FACES, DOS: HAIRDOS, hairNow: async () => { const d = store.doc; d.hair.fall = HAIRDOS[d.hero.hair].fall; grow(d, view.skin!); view.buildHair(d); view.style(d); }, ctx, setMode, setPart: (p: Part) => { part = p; draw(); view.close(NEAR[p]); }, finish, makeHero, tall, view, store, fresh, replace, go, draw, rebuild, race } });
+if (import.meta.env.DEV) Object.assign(window, { lab: { FACES, enlist, DOS: HAIRDOS, hairNow: async () => { const d = store.doc; d.hair.fall = HAIRDOS[d.hero.hair].fall; grow(d, view.skin!); view.buildHair(d); view.style(d); }, ctx, setMode, setPart: (p: Part) => { part = p; draw(); view.close(NEAR[p]); }, finish, makeHero, tall, view, store, fresh, replace, go, draw, rebuild, race } });
