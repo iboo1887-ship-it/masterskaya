@@ -2,14 +2,18 @@ import './style.css';
 import { add, dot, hex, len, mul, norm, sub, uid, flip, random, lerp, type V3 } from './math';
 import type { Doc, Hair, Muscle, SkinTool, Stroke, Zone } from './doc';
 import { Scene, type Layer } from './scene';
-import { Store, download, fix, fresh, load } from './store';
-import { FEET, HANDS, PARTS, addTail, anchor, copy, dirL, dirW, fingers, get, grow, pair, remove, scalePart, setFeet, setHands, toLocal, toWorld, turn } from './skeleton';
+import { Store, download, fix, fresh, load, old, save, clone } from './store';
+import { FEET, HANDS, PARTS, addTail, anchor, copy, dirL, dirW, fingers, get, grow as sprout, pair, remove, scalePart, setFeet, setHands, toLocal, toWorld, turn } from './skeleton';
 import { BUILDS, ZONES, base, baseMuscles, facts, mirrored, tuned } from './muscle';
 import { coat, plant, type Coat } from './skin';
-import { RACES, build, makeRace, raceHair } from './auto';
+import { HAIRDOS } from './hairdo';
+import { FACES, RACES, TYPES, build, chance, grow, makeHero } from './auto';
 import { MeshoptSimplifier } from 'meshoptimizer';
 import { PALETTES, palette } from './art';
 import { btn, color, h, slider, unit } from './ui';
+import '@fontsource/forum/cyrillic-400.css';
+import '@fontsource/forum/latin-400.css';
+import { PARTS as SECTIONS, section, type Ctx, type Part } from './create';
 
 type Step = 'bones' | 'muscles' | 'skin' | 'hair' | 'eyes' | 'style';
 type BoneTool = 'len' | 'turn' | 'thick'; type MusTool = 'add' | 'edit'; type HairTool = 'plant' | 'comb' | 'cut' | 'long' | 'dye' | 'shave';
@@ -26,7 +30,7 @@ const HINTS: Record<string, string> = {
 };
 /** Новое существо сразу с полным набором мышц: лишнее убирают, нужное добавляют. */
 const begin = () => { const d = fresh(); baseMuscles(d); return d; };
-await MeshoptSimplifier.ready; const store = new Store((await load()) ?? begin());
+const faceted = await MeshoptSimplifier.ready.then(() => true, () => false); const saved = await load(), outdated = old.yes && !!saved, firstRun = !saved || (outdated && saved.hero.race < 0); if (saved && firstRun) await save(clone(saved), 'before'); const before = await load('before'), store = new Store(saved ?? begin());
 let step: Step = 'bones', bt: BoneTool = 'len', mt: MusTool = 'edit', kt: SkinTool = 'skin', ht: HairTool = 'plant', mirror = true, sel = 'uarmL', msel: string | null = null, radius = 0.045, power = 0.5, see = 1, skinOld = true;
 let other = 0.009, paint = '#8f3b34', horn = '#4a3d32', spikeH = 3, det = 0.55, sync = true, zone: Zone | 'all' = 'all', next = base(), hs = { dens: 0.45, len: 0.04, w: 0.00012, curl: 0.15, color: '#3b2517', lift: 0.45 };
 const on: Record<Layer, boolean> = { bones: true, muscles: true, skin: true, hair: true };
@@ -37,30 +41,52 @@ const steps = h('div', { class: 'steps', role: 'group', 'aria-label': 'Слои'
 const nm = h('input', { value: store.doc.name, 'aria-label': 'Имя существа', onchange: () => { store.doc.name = nm.value; store.commit(); } }), ub = btn('↶', () => back(false), false, false, 'Отменить, Ctrl+Z'), rb = btn('↷', () => back(true), false, false, 'Вернуть, Ctrl+Y');
 const file = h('input', { type: 'file', accept: '.json', hidden: true, onchange: async () => { const f = file.files?.[0]; file.value = ''; if (f) try { replace(fix(JSON.parse(await f.text()))); } catch { hint.textContent = 'Этот файл не открылся: он не из мастерской или из старой версии.'; } } });
 const start: HTMLSelectElement = h('select', { 'aria-label': 'Быстрый старт', title: 'Собрать существо целиком', onchange: () => { const [k, i] = start.value.split(':'); start.value = ''; race(+i, k === 'bare'); } }, h('option', { value: '' }, 'Собрать за меня…'), ...([['bare', 'Кости и мышцы, кожу сделаю сам'], ['full', 'Готовое целиком']] as const).map(([k, t]) => h('optgroup', { label: t }, ...RACES.map((x, i) => h('option', { value: `${k}:${i}` }, x.name)))));
+const rail = h('nav', { class: 'rail', 'aria-label': 'Разделы героя' }), modes = h('div', { class: 'steps modes', role: 'group', 'aria-label': 'Режим' }), lot = btn('Случайный герой', async () => { await busy('Бросаю кости…'); await finish(chance(tall)); });
 const gameB = btn('Как в игре', () => { view.game = !view.game; gameB.className = view.game ? 'on' : ''; if (view.game && !view.skin) { view.buildSkin(D()); skinOld = false; } else if (view.skin) view.buildHair(D()); view.facet(); marks(); draw(); if (view.game) { view.frame('all'); hint.innerHTML = view.skin && view.skin.covered() > 0.5 ? `Таким существо будет в игре: <b>${Math.round(view.tris).toLocaleString('ru')}</b> треугольников.` : 'В игре существо ходит в коже. Сначала натяни её в разделе <b>«Кожа»</b>.'; } }, false, false, 'Показать облегчённую модель');
-document.getElementById('app')!.append(cv, svg, h('header', { class: 'top' }, nm, start, h('div', { class: 'gap' }), steps, h('div', { class: 'gap' }), ub, rb, btn('Сохранить', () => download((store.doc.name || 'существо') + '.json', JSON.stringify(store.doc, (_, v) => (typeof v === 'number' ? +v.toPrecision(5) : v)))), btn('Открыть', () => file.click()), btn('Снимок', () => download((store.doc.name || 'существо') + '.png', view.shot())), file),
-  tools, panel, hint, h('div', { class: 'cams' }, btn('Всё тело', () => view.frame('all')), btn('Ближе к выбранному', () => { const m = store.doc.muscles.find((x) => x.id === msel); view.frame(step === 'muscles' && m ? m.b.b : step === 'eyes' ? 'head' : sel); }), gameB, btn('Начать заново', () => { replace(begin()); hint.innerHTML = 'Скелет с мышцами. Прошлое существо вернёт <b>Ctrl+Z</b> или стрелка вверху.'; })));
-const view = new Scene(cv); const fit = () => view.size(innerWidth, innerHeight); addEventListener('resize', fit); fit();
+document.getElementById('app')!.append(cv, svg, h('header', { class: 'top' }, modes, nm, start, lot, h('div', { class: 'gap' }), steps, h('div', { class: 'gap' }), ub, rb, btn('Сохранить', () => give((store.doc.name || 'существо') + '.json', JSON.stringify(store.doc, (_, v) => (typeof v === 'number' ? +v.toPrecision(5) : v)))), btn('Открыть', () => file.click()), btn('Снимок', () => give((store.doc.name || 'существо') + '.png', view.shot())), file),
+  tools, rail, panel, hint, h('div', { class: 'dolly' }, btn('Всё тело', () => view.close('full')), btn('По пояс', () => view.close('bust')), btn('Лицо', () => view.close('head'))), h('div', { class: 'cams' }, btn('Всё тело', () => view.frame('all')), btn('Ближе к выбранному', () => { const m = store.doc.muscles.find((x) => x.id === msel); view.frame(step === 'muscles' && m ? m.b.b : step === 'eyes' ? 'head' : sel); }), gameB, before ? btn('Прошлое существо', () => replace(clone(before))) : '', btn('Начать заново', () => { replace(begin()); hint.innerHTML = 'Скелет с мышцами. Прошлое существо вернёт <b>Ctrl+Z</b> или стрелка вверху.'; })));
+const give = async (n: string, x: string) => { if (!(await download(n, x))) { wait.textContent = 'Файл не сохранился'; wait.hidden = false; setTimeout(() => (wait.hidden = true), 2500); } };
+const wait = h('div', { class: 'wait', hidden: true, role: 'status' }); document.getElementById('app')!.append(wait);
+const view = new Scene(cv); view.faceted = faceted; const fit = () => view.size(innerWidth, innerHeight); addEventListener('resize', () => { fit(); if (ready0) setMode(mode); }); fit(); let ready0 = false; setTimeout(() => (ready0 = true), 4000);
+
+// ---------- герой ----------
+let mode: 'hero' | 'lab' = store.doc.hero.race >= 0 ? 'hero' : 'lab', part: Part = 'race'; const group0 = { face: 'Форма' };
+const ctx: Ctx = {
+  d: () => store.doc, redraw: () => draw(), height: () => view.height(), group: group0, look: () => { view.look2(store.doc); view.style(store.doc); }, save: () => light(), eyes: () => view.buildEyes(store.doc), horns: () => view.buildHorns(store.doc),
+  form: () => void (async () => { await busy('Леплю…'); store.commit(); rebuild(); draw(); ready(); })(),
+  hair: () => void (async () => { await busy('Причёсываю…'); grow(store.doc, view.skin!); store.commit(); view.buildHair(store.doc); view.style(store.doc); draw(); ready(); })(),
+  hero: (r, t) => void remake(r, t),
+};
+/** Новое тело, а лицо, причёска, цвета и одежда остаются, если раса та же. */
+async function remake(r: number, t: number, dress = false) { await busy(RACES[r].name + '…'); const o = store.doc, d = makeHero(r, t, tall); if (o.hero.race === r) { const fem = d.face.fem, lim = TYPES[t].fem > 0.6; for (const k of ['face', 'marks', 'colors', 'look', 'horn', 'skin', 'eyes'] as const) Object.assign(d[k], o[k]); d.face.fem = fem; if (lim) { d.hero.beard = 0; d.marks.stubble = 0; } d.pal = o.pal; if (TYPES[o.hero.type].fem > 0.6 === lim) { d.hero.hair = o.hero.hair; d.hair = { ...o.hair }; if (!lim) d.hero.beard = o.hero.beard; } d.hero.horns = o.hero.horns; d.hero.tusks = o.hero.tusks; d.hero.face = o.hero.face; if (!dress) { d.hero.wear = o.hero.wear; d.hero.pose = o.hero.pose; } if (o.name !== RACES[r].name) d.name = o.name; } d.hero.job = o.hero.job; await finish(d); }
+async function finish(d: Doc) { store.doc = d; view.build(d); view.buildSkin(d); grow(d, view.skin!, true); view.buildHair(d); skinOld = false; nm.value = d.name; for (const k in on) on[k as Layer] = true; msel = null; unit.k = d.size; store.commit(); view.style(d); marks(); draw(); view.close(part === 'race' || part === 'body' || part === 'job' || part === 'wear' || part === 'light' ? 'full' : 'head'); ready(); }
+const NEAR: Record<Part, 'full' | 'bust' | 'head' | 'eyes'> = { race: 'full', body: 'full', face: 'head', hair: 'head', eyes: 'eyes', skin: 'head', marks: 'head', horns: 'bust', wear: 'full', job: 'full', light: 'bust' };
+function setMode(m: 'hero' | 'lab') { mode = m; if (view.posing !== (m === 'hero')) { view.posing = m === 'hero'; skinOld = true; } document.body.classList.toggle('hero', m === 'hero'); const small = innerWidth < 821; view.offset(m === 'hero' && !small ? -210 : 0, m === 'hero' && small ? Math.round(innerHeight * 0.2) : 0); if (m === 'hero') { view.brush(null); if (D().hero.race < 0) { void finish(makeHero(0, 0, tall)); return; } step = 'skin'; kt = 'skin'; see = 1; for (const k in on) on[k as Layer] = true; if (!view.skin || skinOld) rebuild(); view.close(NEAR[part]); } else { if (skinOld) rebuild(); go('skin'); view.frame('all'); } marks(); draw(); }
 
 // ---------- состояние ----------
 const D = () => store.doc, needSkin = () => step === 'skin' || step === 'hair' || D().strokes.length > 0;
 const idle = () => new Promise((ok) => setTimeout(ok, 30));
 /** Собирает расу: скелет и мышцы, затем кожу, затем волосы. */
-async function race(i: number, bare = false) { hint.textContent = 'Собираю: ' + RACES[i].name.toLowerCase() + '…'; await idle(); const d = makeRace(i, (x) => { view.build(x); return view.height(); }); store.doc = d; view.build(d);
-  if (bare) { d.strokes = []; d.hairs = []; d.face.on = 0; d.cloth.on = 0; } else { view.buildSkin(d); d.hairs = raceHair(i, view.skin!); }
-  sel = 'pelvis'; msel = null; nm.value = d.name; for (const k in on) on[k as Layer] = true; step = bare ? 'muscles' : 'skin'; mt = 'edit'; kt = 'skin'; store.commit(); rebuild(); draw(); view.frame('all'); }
+async function race(i: number, bare = false, type = 0) { await busy(RACES[i].name); const d = makeHero(i, type, tall); store.doc = d;
+  if (bare) { d.strokes = []; d.hairs = []; d.face.on = 0; d.cloth.on = 0; d.hero.horns = d.hero.tusks = 0; view.build(d); } else { view.build(d); view.buildSkin(d); grow(d, view.skin!, true); }
+  sel = 'pelvis'; msel = null; nm.value = d.name; for (const k in on) on[k as Layer] = true; step = bare ? 'muscles' : 'skin'; mt = 'edit'; kt = 'skin'; store.commit(); if (bare) rebuild(); else { view.buildHair(d); view.style(d); skinOld = false; marks(); } draw(); view.frame('all'); ready(); }
+const tall = (x: Doc) => { view.build(x); return view.height(); };
+/** Пока тяжёлое собирается, видно, что программа занята. */
+const busy = async (t: string) => { wait.textContent = t; wait.hidden = false; await idle(); }, ready = () => { wait.hidden = true; };
 function rebuild(skin = true) { unit.k = D().size; view.build(D()); view.ruler(D().size, step === 'bones' && Math.abs(view.height() * D().size / 1.75 - 1) > 0.04); if (skin) { if (needSkin()) { view.buildSkin(D()); skinOld = false; } else { view.dropSkin(); skinOld = true; } } marks(); }
 function done(skin = true) { store.commit(); if (skin) rebuild(); draw(); }
 function light() { store.commit(); bar(); }
 function replace(d: Doc) { store.doc = d; sel = 'pelvis'; msel = null; nm.value = d.name; store.commit(); rebuild(); draw(); }
-function back(f: boolean) { if (!(f ? store.redo() : store.undo())) return; nm.value = D().name; if (!get(D(), sel)) sel = 'pelvis'; if (!D().muscles.some((m) => m.id === msel)) msel = null; rebuild(); draw(); }
+function back(f: boolean) { if (!(f ? store.redo() : store.undo())) return; if (D().hero.race < 0 && mode === 'hero') { mode = 'lab'; document.body.classList.remove('hero'); view.offset(0, 0); } nm.value = D().name; if (!get(D(), sel)) sel = 'pelvis'; if (!D().muscles.some((m) => m.id === msel)) msel = null; rebuild(); draw(); }
 function bar() { [ub.disabled, rb.disabled] = store.can.map((x) => !x); }
-function marks() { const m = D().muscles.find((x) => x.id === msel); view.select(new Set(step === 'bones' ? pair(D(), sel, mirror) : []), new Set(step === 'muscles' && m ? [m.id, ...(mirror && m.mirror ? [m.mirror] : [])] : [])); const full = view.game && !!view.skin && view.skin.covered() > 0.97; for (const k in on) view.layer[k as Layer].visible = on[k as Layer] && !(full && (k === 'bones' || k === 'muscles')); view.wake(500, true); view.showGhost(step === 'skin' && on.skin); view.see(see); view.ruler(D().size, step === 'bones' && Math.abs(view.height() * D().size / 1.75 - 1) > 0.04); }
-function go(s: Step) { step = s; if (s === 'skin' || s === 'hair') { on.skin = true; if (s === 'hair') on.hair = true; if (!view.skin || skinOld) { view.buildSkin(D()); skinOld = false; } } if (s === 'bones') on.bones = true; if (s === 'muscles') { on.muscles = on.bones = true; } if (s === 'eyes') view.frame('head'); view.brush(null); marks(); draw(); }
+function marks() { const m = D().muscles.find((x) => x.id === msel); view.select(new Set(step === 'bones' ? pair(D(), sel, mirror) : []), new Set(step === 'muscles' && m ? [m.id, ...(mirror && m.mirror ? [m.mirror] : [])] : [])); const full = (view.game || (step !== 'bones' && step !== 'muscles' && !(step === 'skin' && kt === 'skinDel'))) && see > 0.99 && !!view.skin && !skinOld && view.skin.covered() > 0.97; for (const k in on) view.layer[k as Layer].visible = on[k as Layer] && !(full && (k === 'bones' || k === 'muscles')); view.wake(500, true); view.showGhost(mode === 'lab' && step === 'skin' && on.skin && !(view.skin && view.skin.covered() > 0.97)); view.see(see); view.ruler(D().size, step === 'bones' && Math.abs(view.height() * D().size / 1.75 - 1) > 0.04); }
+function go(s: Step) { step = s; if (s === 'eyes' || s === 'style') on.skin = on.hair = true; if (s === 'skin' || s === 'hair') { on.skin = on.hair = true; if (s === 'hair') on.hair = true; if (!view.skin || skinOld) { view.buildSkin(D()); skinOld = false; } } if (s === 'bones' || s === 'muscles') on.skin = on.hair = !view.skin || view.skin.covered() < 0.97; if (s === 'bones') on.bones = true; if (s === 'muscles') { on.muscles = on.bones = true; } if (s === 'eyes') view.frame('head'); view.brush(null); marks(); draw(); }
 
 // ---------- панели ----------
 const EYE = (o: boolean) => { const b = h('span'); b.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>${o ? '' : '<path d="M4 20 20 4"/>'}</svg>`; return b; };
 function draw() {
+  modes.replaceChildren(btn('Герой', () => setMode('hero'), mode === 'hero'), btn('Мастерская', () => setMode('lab'), mode === 'lab'));
+  if (mode === 'hero') { rail.replaceChildren(...SECTIONS.map(([k, t]) => h('button', { class: k === part ? 'on' : '', 'aria-current': String(k === part), onclick: () => { part = k; draw(); panel.scrollTop = 0; view.close(NEAR[k]); } }, t))); const y = panel.scrollTop; panel.replaceChildren(...section(part, ctx)); panel.scrollTop = y; bar(); overlay(); return; }
   steps.replaceChildren(...STEPS.map(([k, t], i) => h('div', {}, h('button', { class: k === step ? 'on' : '', 'aria-pressed': String(k === step), title: 'Клавиша ' + (i + 1), onclick: () => go(k) }, t), k !== 'eyes' && k !== 'style' && h('button', { class: 'eye' + (on[k as Layer] ? '' : ' off'), 'aria-label': (on[k as Layer] ? 'Скрыть: ' : 'Показать: ') + t.toLowerCase(), onclick: () => { on[k as Layer] = !on[k as Layer]; marks(); draw(); } }, EYE(on[k as Layer])))));
   const T: Node[] = [], d = D(), mir = h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: mirror, onchange: (e: any) => { mirror = e.target.checked; marks(); draw(); } }), 'Зеркало');
   const set = <X extends string>(l: [X, string][], cur: X, f: (x: X) => void) => l.map(([k, t]) => btn(t, () => { f(k); draw(); }, k === cur));
@@ -83,7 +109,7 @@ function pBones(d: Doc): Node[] {
     ...PARTS.map(([k, t]) => slider(t, d.parts[k] ?? 1, 0.3, 3, 'x', (v) => { scalePart(d, k, v); live(); }, done, 1, 1.6, true)),
     h('h2', {}, 'Какие кисти'), chips(HANDS, d.hand, (k) => setHands(d, k)), h('h2', {}, 'Какие стопы'), chips(FEET, d.foot, (k) => setFeet(d, k)),
     h('h2', {}, 'Кость: ' + b.name.toLowerCase()), slider('Длина', b.len, 0.005, Math.max(0.5, b.len * 2.5), 'cm', (v) => rel('len', v), done, b.len, 1.8, true), slider('Толщина', b.thick, 0.2, Math.max(3, b.thick * 2), 'x', (v) => rel('thick', v), done, 1, 1.4, true),
-    h('div', { class: 'two' }, btn('Копия', () => { sel = copy(d, b.tag === 'head' ? b.parent! : b.id, mirror); if (d.muscles.some((m) => m.auto)) baseMuscles(d); done(); }, false, core), btn('Убрать', () => { const p = b.parent!; remove(d, b.id, mirror); sel = p; msel = null; done(); }, false, core || last)), h('div', { class: 'two' }, btn('Новая кость', () => { sel = grow(d, b.id, mirror); done(); }), btn('Хвост', () => { sel = addTail(d); done(); })),
+    h('div', { class: 'two' }, btn('Копия', () => { sel = copy(d, b.tag === 'head' ? b.parent! : b.id, mirror); if (d.muscles.some((m) => m.auto)) baseMuscles(d); done(); }, false, core), btn('Убрать', () => { const p = b.parent!; remove(d, b.id, mirror); sel = p; msel = null; done(); }, false, core || last)), h('div', { class: 'two' }, btn('Новая кость', () => { sel = sprout(d, b.id, mirror); done(); }), btn('Хвост', () => { sel = addTail(d); done(); })),
     h('p', {}, 'Число рядом с ползунком можно вписать руками, для костей без ограничений. Лишняя пара рук: «Ключица и лопатка» → «Копия».')];
 }
 function pMuscles(d: Doc): Node[] {
@@ -145,7 +171,7 @@ function put(m: Muscle) { const d = D(), q = mirror ? mirrored(m, d, view.rs, vi
 function twin(m: Muscle) { const o = m.mirror && mirror ? D().muscles.find((x) => x.id === m.mirror) : null; if (!o) return [m.id]; const q = mirrored(m, D(), view.rs, view.by); if (q) { o.a = q.a; o.b = q.b; o.bow = q.bow; } return [m.id, o.id]; }
 
 cv.addEventListener('pointerdown', (e) => {
-  if (e.button !== 0 || drag || !e.isPrimary) return; const x = e.clientX, y = e.clientY; down = { x, y };
+  if (mode === 'hero' || e.button !== 0 || drag || !e.isPrimary) return; const x = e.clientX, y = e.clientY; down = { x, y };
   if (step === 'bones') { let j = bt === 'thick' ? view.hit(x, y, 'bones')?.id ?? null : joint(x, y); if (j) { sel = j; const R = view.rs[view.by.get(j)!]; drag = { t: 'bone', id: j, p: R.b, go: false, y, k: get(D(), j)!.thick }; marks(); draw(); } }
   else if (step === 'muscles') {
     const m = M(), P = m && view.paths.get(m.id);
@@ -176,7 +202,7 @@ function strand(p: V3, n: V3, mv: V3) {
   if (ht === 'plant' && g.ch) view.buildHair(d);
 }
 cv.addEventListener('pointermove', (e) => {
-  if (!e.isPrimary) return; const x = e.clientX, y = e.clientY, d = D();
+  if (mode === 'hero' || !e.isPrimary) return; const x = e.clientX, y = e.clientY, d = D();
   if (!drag) { if ((step === 'skin' || step === 'hair') && view.skin && e.pointerType !== 'touch') { const { o, d: dd } = view.ray(x, y); view.brush(view.skin.pick(o, dd, step === 'skin')?.p ?? null, radius); } return; }
   if (drag.t === 'bone') {
     if (!drag.go && down && Math.hypot(x - down.x, y - down.y) < 4) return; drag.go = true; const R = view.rs[view.by.get(drag.id)!], id = drag.id, ids = pair(d, id, mirror), all = group(d, id); hideSkin();
@@ -195,7 +221,7 @@ cv.addEventListener('pointermove', (e) => {
   } else { const { o, d: dd } = view.ray(x, y), k = view.skin!.pick(o, dd, false); if (!k) return; const v = sub(k.p, drag.p), L = len(v); if (L < Math.max(0.0015, ht === 'comb' ? 0 : radius * 0.3)) return; strand(k.p, k.n, v); drag.p = k.p; drag.n = k.n; view.brush(k.p, radius); }
 }, true);
 const up = (e: PointerEvent) => {
-  if (!e.isPrimary) return; view.ctl.enabled = true; clearInterval(timer); const g = drag, d = D(); drag = null; const still = down && Math.hypot(e.clientX - down.x, e.clientY - down.y) < 5;
+  if (mode === 'hero' || !e.isPrimary) return; view.ctl.enabled = true; clearInterval(timer); const g = drag, d = D(); drag = null; const still = down && Math.hypot(e.clientX - down.x, e.clientY - down.y) < 5;
   if (g?.t === 'bone' && g.go) done(); else if (g?.t === 'end') done();
   else if (g?.t === 'new') { const pa = toWorld(view.rs[view.by.get(g.m.a.b)!], g.m.a.p), k = onBone(e.clientX, e.clientY, 60); if (k && len(sub(k.p, pa)) > 0.02) { const m: Muscle = { ...g.m, id: uid(), b: at(k.id, k.p) }; put(m); } else { view.buildMuscles(d, new Set()); if (still) { msel = null; const h2 = view.hit(e.clientX, e.clientY, 'muscles'); if (h2) { msel = h2.id; mt = 'edit'; } } else hint.innerHTML = 'Мышца не закрепилась: доведи линию <b>до другой кости</b>.'; marks(); if (still) draw(); } }
   else if (g?.t === 'skin') { if (g.a.stamps.length) { d.strokes.push(g.a, ...(g.b?.stamps.length ? [g.b] : [])); light(); if (d.hairs.length && !['paint', 'glow'].includes(g.use)) view.buildHair(d); } }
@@ -206,16 +232,16 @@ const up = (e: PointerEvent) => {
 cv.addEventListener('pointerup', up); cv.addEventListener('pointercancel', up); cv.addEventListener('pointerleave', () => { if (!drag) view.brush(null); });
 addEventListener('keydown', (e) => {
   if ((e.target as HTMLElement).matches('input:not([type=range]):not([type=checkbox])')) return; const c = e.ctrlKey || e.metaKey;
-  if (c && e.code === 'KeyZ') { e.preventDefault(); back(e.shiftKey); } else if (c && e.code === 'KeyY') { e.preventDefault(); back(true); } else if (!c && /^Digit[1-6]$/.test(e.code)) go(STEPS[+e.code[5] - 1][0]);
+  if (c && e.code === 'KeyZ') { e.preventDefault(); back(e.shiftKey); } else if (c && e.code === 'KeyY') { e.preventDefault(); back(true); } else if (mode === 'hero') return; else if (!c && /^Digit[1-6]$/.test(e.code)) go(STEPS[+e.code[5] - 1][0]);
   else if (e.code === 'BracketLeft' || e.code === 'BracketRight') { radius = Math.min(0.2, Math.max(0.006, radius * (e.code === 'BracketLeft' ? 0.85 : 1.18))); draw(); } else if (e.code === 'Delete' && step === 'muscles' && M()) { const m = M()!, z = new Set([m.id, mirror ? m.mirror : '']); D().muscles = D().muscles.filter((x) => !z.has(x.id)); msel = null; done(); }
 });
 
 // ---------- метки поверх сцены ----------
 function overlay() {
-  let s = ''; const f = (p: V3) => { const q = view.screen(p); return [q.x.toFixed(1), q.y.toFixed(1)]; };
+  let s = ''; if (mode === 'hero') { if (svg.innerHTML) svg.innerHTML = ''; return; } const f = (p: V3) => { const q = view.screen(p); return [q.x.toFixed(1), q.y.toFixed(1)]; };
   if (step === 'bones') { const S = new Set(pair(D(), sel, mirror)); let j = ''; for (const R of view.rs) { const a = f(R.a), b = f(R.b), c = S.has(R.id) ? ' sel' : ''; s += `<line class="bn${c}" x1="${a[0]}" y1="${a[1]}" x2="${b[0]}" y2="${b[1]}"/>`; if (bt !== 'thick') j += `<circle class="jt${c}" cx="${b[0]}" cy="${b[1]}" r="${c ? 7 : ['finger', 'tip', 'toe'].includes(R.tag) ? 3 : 5}"/>`; } s += j; }
   if (step === 'muscles' && mt === 'edit') { const P = msel && view.paths.get(msel); if (P) { s += `<polyline class="ln" points="${P.p.map((p) => f(p).join()).join(' ')}"/>`; for (const [i, c] of [[0, ''], [24, ''], [12, ' mid']] as [number, string][]) { const p = f(P.p[i]); s += `<circle class="hd${c}" cx="${p[0]}" cy="${p[1]}" r="7"/>`; } } }
   if (svg.innerHTML !== s) svg.innerHTML = s;
 }
-view.wake(); view.tick(); rebuild(); draw(); view.frame('all'); view.gl.setAnimationLoop(() => { if (view.tick() && (step === 'bones' || step === 'muscles')) overlay(); });
-if (import.meta.env.DEV) Object.assign(window, { lab: { view, store, fresh, replace, go, draw, rebuild, race } });
+if (mode === 'hero' && !store.doc.bones.length) store.doc = begin(); view.wake(); view.tick(); await busy('Собираю героя…'); view.posing = mode === 'hero' || firstRun; if (firstRun) { mode = 'hero'; await finish(makeHero(0, 0, tall)); } else if (outdated) await remake(store.doc.hero.race, store.doc.hero.type, true); else rebuild(); setMode(mode); ready(); view.gl.setAnimationLoop(() => { if (view.tick() && (step === 'bones' || step === 'muscles')) overlay(); });
+if (import.meta.env.DEV) Object.assign(window, { lab: { FACES, DOS: HAIRDOS, hairNow: async () => { const d = store.doc; d.hair.fall = HAIRDOS[d.hero.hair].fall; grow(d, view.skin!); view.buildHair(d); view.style(d); }, ctx, setMode, setPart: (p: Part) => { part = p; draw(); view.close(NEAR[p]); }, finish, makeHero, tall, view, store, fresh, replace, go, draw, rebuild, race } });

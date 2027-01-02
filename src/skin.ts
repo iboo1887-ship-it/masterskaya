@@ -2,36 +2,34 @@
 import { add, clamp, cross, dot, hex, len, lerp, norm, smooth, sub, type V3 } from './math';
 import type { Doc, Hair, Stamp, Stroke } from './doc';
 import { C, E, mesh, normals, type Fine, type Prim } from './sdf';
-import { dirL, dirW, get, nearest, shape, skull, toLocal, toWorld, type Rest } from './skeleton';
+import { away, dirL, dirW, get, nearest, shape, skull, toLocal, toWorld, type Rest } from './skeleton';
 import type { Path } from './muscle';
+import { head } from './face';
+import { layers, outfit, worn } from './wear';
+import { inner } from './pose';
 
 const CELL = 0.02, key = (x: number, y: number, z: number) => ((Math.floor(x / CELL) + 512) * 1024 + Math.floor(y / CELL) + 512) * 1024 + Math.floor(z / CELL) + 512;
 const scaleOf = (R: Rest) => (R.tag === 'head' ? R.len / 0.21 : 1) * R.k;
 /** Объём из осей кости в мир: с её размером и толщиной кожи сверху. */
 const wrap = (R: Rest, p: Prim, th: number, k = p.k): Prim => { const f = scaleOf(R), q: Prim = { ...p, k: k * f, o: add(add(add(R.a, R.X, p.o[0] * f), R.Y, p.o[1] * f), R.Z, p.o[2] * f), X: dirW(R, p.X), Y: dirW(R, p.Y), Z: dirW(R, p.Z) }; if (p.e) q.e = p.e.map((x) => Math.max(0.0004, x * f + th)) as V3; else { q.L = p.L! * f; q.r0 = p.r0! * f + th; q.r1 = p.r1! * f + th; } return q; };
 
-/** Мягкие части лица, которых нет у черепа: нос, губы, уши. */
-function faceParts(f: Record<string, number>): Prim[] {
-  const n = 0.45 + f.nose * 1.1, w = 0.65 + f.noseW * 0.7, l = 0.5 + f.lips, z = 0.0815 + 0.0125 * n, p: Prim[] = [C([0, 0.121, 0.0675], [0, 0.0865, z - 0.003], 0.0052, 0.0078, 0.011, { w: 0.72 + 0.28 * w }), E([0, 0.083, z], [0.0084 * w, 0.0078, 0.0084], 0.007)];
-  for (const q of [1, -1]) p.push(E([0.0098 * q * w, 0.0815, z - 0.0085], [0.0056 * w, 0.0056, 0.0075], 0.006), E([0.0052 * q * w, 0.0738, z - 0.006], [0.0027 * w, 0.0036, 0.0042], 0.0018, { cut: true }));
-  p.push(E([0, 0.0525 + 0.001 * l, 0.0835], [0.0235, 0.0036 * l, 0.0058 + 0.0016 * l], 0.005), E([0, 0.0432 - 0.0008 * l, 0.0822], [0.0205, 0.0044 * l, 0.0058 + 0.002 * l], 0.005), E([0, 0.0482, 0.0925], [0.0255, 0.0012, 0.0082], 0.0025, { cut: true }));
-  const s = 0.6 + f.ears * 0.9; for (const q of [1, -1]) { const x = 0.0765 * q; p.push(E([x, 0.1, -0.008], [0.0052, 0.0285 * s, 0.0165 * s], 0.006, { rot: [-0.2, 0, 0] }), E([x + 0.0085 * q, 0.1, -0.003], [0.0052, 0.017 * s, 0.0085 * s], 0.004, { cut: true, rot: [-0.2, 0, 0] })); if (f.point > 0.02) p.push(C([x, 0.112, -0.012], [x + (0.014 + 0.03 * f.point) * q, 0.118 + 0.075 * f.point * s, -0.02 - 0.05 * f.point * s], 0.0125 * s, 0.0008, 0.006, { w: 0.42, ref: [0, 0, 1] })); }
-  return p;
-}
-
 function envelope(doc: Doc, rs: Rest[], paths: Path[]): { ps: Prim[]; fine: Fine[] } {
-  const ps: Prim[] = [], fine: Fine[] = [], full = doc.skin.thick;
+  const hero = !!doc.face.on, soft = hero ? 1 - clamp(doc.body.tone ?? 0.6) : 0, ps: Prim[] = [], fine: Fine[] = [], full = doc.skin.thick + 0.011 * (doc.body.fat ?? 0);
+  const B = { bust: 0, hips: 0, waist: 1, neck: 1, fat: 0, belly: 0, ...doc.body } as Record<string, number>;
   for (const R of rs) {
     const th = R.tag === 'head' ? Math.min(full, 0.005 * scaleOf(R)) : full;
     const L = R.tag === 'head' ? 0.21 : R.len / R.k, f = scaleOf(R), put = (...a: Prim[]) => a.forEach((p) => ps.push(wrap(R, p, p.cut ? 0 : th)));
-    if (R.tag === 'chest') put(C([0, L * 0.06, 0.012], [0, L * 0.45, 0.012], 0.083, 0.09, 0.05, { w: 1.36, d: 0.98 }), C([0, L * 0.45, 0.012], [0, L * 0.9, -0.006], 0.09, 0.052, 0.05, { w: 1.3, d: 0.98 }), C([0, L * 0.98, -0.045], [0, L * 0.98, 0.02], 0.02, 0.012, 0.05), ...[1, -1].map((q) => C([0.1 * q, L * 0.72, -0.045], [0.094 * q, -L * 0.1, -0.03], 0.034, 0.03, 0.05)), ...[1, -1].map((q) => C([0.012 * q, L * 1.2, -0.03], [0.115 * q, L * 0.97, -0.038], 0.03, 0.02, 0.04)));
-    else if (R.tag === 'spine') put(C([0, -0.02, 0], [0, L + 0.03, 0.005], 0.076, 0.08, 0.06, { w: 1.4 }));
-    else if (R.tag === 'pelvis') put(C([0, -0.012, -0.004], [0, L, -0.004], 0.07, 0.078, 0.05, { w: 1.62, d: 1.02 }), E([0, -0.045, 0], [0.05, 0.035, 0.045], 0.04), E([0, -0.018, 0.012], [0.095, 0.05, 0.056], 0.05), ...[1, -1].map((q) => E([0.098 * q, L * 0.82, -0.004], [0.034, 0.045, 0.058], 0.04)));
+    if (R.tag === 'chest') put(C([0, L * 0.06, 0.012], [0, L * 0.45, 0.012], 0.083, 0.09, 0.05, { w: 1.36, d: 0.98 }), C([0, L * 0.45, 0.012], [0, L * 0.9, -0.006], 0.09, 0.052, 0.05, { w: 1.3, d: 0.98 }), C([0, L * 0.98, -0.045], [0, L * 0.98, 0.02], 0.02, 0.012, 0.05), ...[1, -1].map((q) => C([0.1 * q, L * 0.72, -0.045], [0.094 * q * (hero ? 0.5 + 0.5 * B.waist : 1), -L * 0.1, -0.03], 0.034, 0.03 * (hero ? B.waist : 1), 0.05)), ...[1, -1].map((q) => C([0.012 * q, L * 1.2, -0.03], [0.115 * q, L * 0.97, -0.038], 0.03, 0.02, 0.04)));
+    else if (R.tag === 'spine') put(C([0, -0.02, 0], [0, L + 0.03, 0.005], 0.076 * B.waist, 0.08 * B.waist, 0.06, { w: 1.4 }));
+    else if (R.tag === 'pelvis') put(C([0, -0.012, -0.004], [0, L, -0.004], 0.07, 0.078, 0.05, { w: 1.62, d: 1.02 }), E([0, -0.045, 0], [0.05, 0.035, 0.045], 0.04), E([0, -0.018, 0.012], [0.095, 0.05, 0.056], 0.05), ...[1, -1].map((q) => E([(0.098 + 0.018 * B.hips) * q, L * (0.82 - 0.9 * B.hips), -0.004 - 0.01 * B.hips], [0.034 + 0.018 * B.hips, 0.045 + 0.022 * B.hips, 0.058 + 0.01 * B.hips], 0.04)));
+    if (R.tag === 'spine' && B.belly > 0) put(E([0, L * 0.2, 0.05 + 0.03 * B.belly], [0.1 + 0.035 * B.belly, 0.085 + 0.03 * B.belly, 0.05 + 0.055 * B.belly], 0.07), ...[1, -1].map((q) => E([0.085 * q, -0.005, -0.01], [0.05 + 0.035 * B.belly, 0.05, 0.06], 0.06)));
+    if (R.tag === 'chest' && B.bust > 0 && doc.cloth.on) { const k = 0.62 + 0.38 * B.bust; put(E([0, L * 0.42, 0.083], [0.075 * k, 0.05 * k, 0.032 * k], 0.04), ...[1, -1].map((q) => E([0.066 * q, L * 0.42, 0.088], [0.052 * k, 0.05 * k, 0.04 * k], 0.035))); }
     else if (R.tag === 'head') {
-      for (const p of skull(false)) ps.push(wrap(R, p, th, Math.max(p.k, 0.024))); if (doc.face.on) faceParts(doc.face).forEach((p) => ps.push(wrap(R, p, p.cut ? 0 : th * 0.35)));
-      if (doc.eyes.on) for (const q of [1, -1]) { const r = 0.0138 * doc.eyes.size, c: V3 = [0.0315 * q, 0.1125, 0.0615]; ps.push(wrap(R, E(c, [r * 1.22, r * 1.16, r * 1.1], 0.008), 0), wrap(R, E([c[0], c[1] + 0.0005, c[2] + r * 1.05], [r * 1.16, r * 0.56, r * 0.85], 0.004, { cut: true, rot: [0, 0, 0.12 * q * doc.eyes.tilt] }), 0)); }
-      const c = toWorld(R, [0, 0.085 / 0.21, 0.06 * f]), s = 0.06 * f; fine.push({ a: [c[0] - s, c[1] - 0.085 * f, c[2] - 0.03 * f], b: [c[0] + s, c[1] + 0.055 * f, c[2] + 0.055 * f], h: (doc.face.on ? 0.0027 : 0.0036) * f });
-    } else if (R.tag === 'neck') put(C([0, -0.03, 0.006], [0, L + 0.03, 0.012], 0.043, 0.041, 0.03));
+      if (doc.face.on) for (const p of head(doc.face, doc.eyes)) ps.push(wrap(R, p, 0)); else for (const p of skull(false)) ps.push(wrap(R, p, th, Math.max(p.k, 0.024)));
+      if (doc.eyes.on && !doc.face.on) for (const q of [1, -1]) { const r = 0.0138 * doc.eyes.size, c: V3 = [0.0315 * q, 0.1125, 0.0615]; ps.push(wrap(R, E(c, [r * 1.22, r * 1.16, r * 1.1], 0.008), 0), wrap(R, E([c[0], c[1] + 0.0005, c[2] + r * 1.05], [r * 1.16, r * 0.56, r * 0.85], 0.004, { cut: true, rot: [0, 0, 0.12 * q * doc.eyes.tilt] }), 0)); }
+      const c = toWorld(R, [0, 0.085 / 0.21, 0.06 * f]), box = (x0: number, x1: number, y0: number, y1: number, z0: number, z1: number, h: number) => fine.push({ a: [c[0] + x0 * f, c[1] + y0 * f, c[2] + z0 * f], b: [c[0] + x1 * f, c[1] + y1 * f, c[2] + z1 * f], h: h * f });
+      if (doc.face.on) { box(-0.046, 0.046, -0.048, 0.04, -0.012, 0.036, 0.0015); box(-0.09, -0.066, -0.03, 0.05, -0.085, -0.04, 0.0019); box(0.066, 0.09, -0.03, 0.05, -0.085, -0.04, 0.0019); } else box(-0.06, 0.06, -0.085, 0.055, -0.03, 0.055, 0.0036);
+    } else if (R.tag === 'neck') put(C([0, -0.03, 0.006], [0, L + 0.03, 0.012], (doc.face.on ? 0.039 : 0.043) * B.neck, (doc.face.on ? 0.037 : 0.041) * B.neck, 0.03), C([0, -0.045, -0.018], [0, L + 0.03, -0.02], (doc.face.on ? 0.041 : 0.047) * B.neck, (doc.face.on ? 0.037 : 0.04) * B.neck, 0.035, { w: 1.08 }), ...(doc.face.on ? [1, -1].flatMap((q) => [C([0.016 * q, -0.012, 0.036], [0.043 * q * B.neck, L * 1.02, -0.008], 0.0095, 0.0115, 0.016), C([0.1 * q, -0.022, -0.03], [0.034 * q, L * 0.62, -0.034], 0.022, 0.018, 0.045)]) : []));
     else {
       const tiny = ['finger', 'tip', 'toe', 'hand'].includes(R.tag), horn = R.kind === 'claw' || R.kind === 'hoof';
       if (horn) { put(E([0, 0.003, 0], [0.0052, 0.0052, 0.0052].map((x) => x * (R.kind === 'hoof' ? 1.5 : 1)) as V3, 0.003)); continue; } // рог остаётся без кожи
@@ -39,35 +37,63 @@ function envelope(doc: Doc, rs: Rest[], paths: Path[]): { ps: Prim[]; fine: Fine
       const spread = R.rays?.length ? (R.rays[0] - R.rays[R.rays.length - 1]) / 2 : 0.028;
       if (R.tag === 'hand') put(C([0, 0.012, 0], [0, L * 0.82, 0.001], 0.0062, 0.0062, 0.008, { d: Math.max(1.2, spread / 0.0088) })); if (R.tag === 'foot' && !R.kind) put(C([0, -0.02, -0.018], [0, L * 0.9, -0.008], 0.011, 0.0065, 0.01, { w: 2.2 }));
       // мягкие ткани между мышцами, чтобы сухожилия не торчали верёвками
-      const pad = ({ shin: [0.034, 0.021, -0.012, 1], farm: [0.029, 0.019, 0, 1.18], thigh: [0.052, 0.04, 0, 1], uarm: [0.032, 0.029, 0, 1] } as Record<string, number[]>)[R.tag]; if (pad) put(C([0, L * 0.12, pad[2]], [0, L * 0.96, pad[2]], pad[0], pad[1], 0.022, { w: pad[3] })); if (R.kind === 'cannon') put(C([0, L * 0.05, -0.008], [0, L * 0.95, 0], 0.02, 0.0145, 0.014, { w: 1 + spread * 40 }));
+      const pad = ({ shin: doc.face.on ? [0.039, 0.0295, -0.008, 1] : [0.034, 0.021, -0.012, 1], farm: [0.029, 0.019, 0, 1.18], thigh: [0.052, 0.04, 0, 1], uarm: [0.032, 0.029, 0, 1] } as Record<string, number[]>)[R.tag]; if (pad) put(C([0, L * 0.12, pad[2]], [0, L * 0.96, pad[2]], pad[0], pad[1], 0.022, { w: pad[3] })); if (R.kind === 'cannon') put(C([0, L * 0.05, -0.008], [0, L * 0.95, 0], 0.02, 0.0145, 0.014, { w: 1 + spread * 40 }));
+      if ((R.tag === 'foot') && !R.kind && worn(doc) && outfit(doc).boot < 5) put(C([0, -0.03, -0.012], [0, L * 1.18, -0.01], 0.034, 0.0225, 0.02, { w: 1.28 }), C([0, L * 1.1, -0.01], [0, L * 1.36, -0.012], 0.0225, 0.017, 0.015, { w: 1.75 }), C([0, -0.05, -0.05], [0, -0.03, -0.05], 0.026, 0.026, 0.006, { w: 1.05 }));
       if (tiny) fine.push({ a: [0, 1, 2].map((c) => Math.min(R.a[c], R.b[c]) - 0.009 * f) as V3, b: [0, 1, 2].map((c) => Math.max(R.a[c], R.b[c]) + 0.009 * f) as V3, h: 0.0044 * Math.max(0.7, f) });
     }
   }
-  for (const P of paths) for (let i = 0; i < P.p.length - 2; i += 2) { const thin = Math.max(P.h[i], P.h[i + 2]) < 0.0045, th = thin ? Math.min(full, 0.0042) : full, h0 = P.h[i] + th, h1 = P.h[i + 2] + th; ps.push(C(P.p[i], P.p[i + 2], h0, h1, thin ? 0.0045 : 0.011, { ref: P.n[i + 1], w: Math.max(1, (P.w[i + 1] * 1.16 + th) / ((h0 + h1) / 2)) })); }
+  // у героя грудь и спина продолжаются в плечо одной мягкой формой, даже если мышцы тонкие
+  if (hero) for (const u of rs) if (u.tag === 'uarm') { const cl = rs[u.parent], ch = cl && rs[cl.parent]; if (!ch || ch.tag !== 'chest') continue; const q = u.side || 1, k = ch.k, sh = (x: number, y: number, z: number): V3 => add(u.a, [x * q * k, y * k, z * k]);
+    ps.push(C(toWorld(ch, [0.045 * q * k, 0.62, 0.062 * k]), sh(-0.012, -0.028, 0.012), 0.034 * k + full, 0.03 * k + full, 0.045), C(toWorld(ch, [0.06 * q * k, 0.34, 0.066 * k]), sh(-0.006, -0.055, 0.008), 0.03 * k + full, 0.027 * k + full, 0.045), C(toWorld(ch, [0.06 * q * k, 0.5, -0.06 * k]), sh(-0.01, -0.03, -0.02), 0.034 * k + full, 0.03 * k + full, 0.045), C(toWorld(ch, [0.072 * q * k, 0.12, -0.035 * k]), sh(-0.014, -0.05, -0.014), 0.026 * k + full, 0.026 * k + full, 0.045)); }
+  if (hero) for (const t of rs) if (t.tag === 'thigh') { const pv = rs[t.parent]; if (pv?.tag !== 'pelvis') continue; const q = t.side || 1, k = pv.k; ps.push(C(toWorld(pv, [0.088 * q * k * (0.6 + 0.4 * B.waist), 0.98, 0.012 * k]), toWorld(t, [0.018 * q * k, 0.2, 0.012 * k]), 0.036 * k + full, 0.042 * k + full, 0.05)); }
+  const limb = rs.filter((r) => ['uarm', 'farm', 'hand', 'thigh', 'shin', 'foot'].includes(r.tag)), trunk = (p: V3) => { let a = 1; for (const r of limb) { const t = toLocal(r, p)[1]; if (t > 0.12 && t < 1.2) a = Math.min(a, smooth(0.07, 0.12, away(r, p).d / r.k)); } return a; };
+  const H = doc.face.on ? rs.filter((r) => r.tag === 'head') : [], K = doc.face.on ? rs.filter((r) => r.tag === 'neck') : []; for (const P of paths) for (let i = 0; i < P.p.length - 2; i += 2) {
+    if (K.some((r) => { const q = toLocal(r, P.p[i + 1]); return q[1] > 0.02 && q[1] < 1.4 && Math.hypot(q[0], q[2]) < 0.085; })) continue; // шея лепится отдельно
+    if (H.some((r) => { const q = toLocal(r, P.p[i + 1]); return q[1] > 0.14 && q[1] < 1.1 && Math.hypot(q[0], q[2]) < 0.12 * scaleOf(r); })) continue; const thin = Math.max(P.h[i], P.h[i + 2]) < 0.0045, th = thin ? Math.min(full, 0.0042) : full, h0 = P.h[i] + th, h1 = P.h[i + 2] + th; ps.push(C(P.p[i], P.p[i + 2], h0, h1, thin ? 0.0045 : 0.011 + 0.02 * soft * (soft ? trunk(P.p[i + 1]) : 0), { ref: P.n[i + 1], w: Math.max(1, (P.w[i + 1] * 1.16 + th) / ((h0 + h1) / 2)) })); }
   return { ps, fine };
 }
 
 const EXTRA = 150000; // запас точек под мелкие детали
 export class Skin {
   pos: Float32Array<ArrayBuffer>; normal: Float32Array<ArrayBuffer>; ao: Float32Array<ArrayBuffer>; color: Float32Array<ArrayBuffer>; mask: Float32Array<ArrayBuffer>; suit: Float32Array<ArrayBuffer>; lum: Float32Array<ArrayBuffer>; root: Float32Array<ArrayBuffer>; index: Uint32Array<ArrayBuffer>;
-  bald: Uint8Array; n: number; ni: number; grown = false; private tri: number[][] = []; private grid = new Map<number, number[]>();
+  bald: Uint8Array; bone = new Uint16Array(0); wear: Float32Array<ArrayBuffer>; n: number; ni: number; grown = false; private tri: number[][] = []; private grid = new Map<number, number[]>();
   constructor(public doc: Doc, public rs: Rest[], public by: Map<string, number>, paths: Path[], q = 1) {
-    const { ps, fine } = envelope(doc, rs, paths), m = mesh(ps, 0.0088 * q, fine.map((f) => ({ ...f, h: f.h * q })), 3.4e6), n = (this.n = m.ao.length), cap = n + EXTRA, big = (a: Float32Array, c: number) => { const o = new Float32Array(cap * c); o.set(a); return o; };
-    this.pos = big(m.pos, 3); this.normal = big(m.normal, 3); this.ao = big(m.ao, 1); this.color = new Float32Array(cap * 3); this.mask = new Float32Array(cap); this.suit = new Float32Array(cap).fill(-1); this.lum = new Float32Array(cap); this.root = new Float32Array(cap * 4); this.bald = new Uint8Array(cap); this.ni = m.index.length; this.index = new Uint32Array(this.ni + EXTRA * 6); this.index.set(m.index);
+    const { ps, fine } = envelope(doc, rs, paths), m = mesh(ps, 0.0088 * q, fine.map((f) => ({ ...f, h: f.h * q })), 4.6e6), n = (this.n = m.ao.length), cap = n + EXTRA, big = (a: Float32Array, c: number) => { const o = new Float32Array(cap * c); o.set(a); return o; };
+    this.pos = big(m.pos, 3); this.normal = big(m.normal, 3); this.ao = big(m.ao, 1); this.color = new Float32Array(cap * 3); this.mask = new Float32Array(cap); this.suit = new Float32Array(cap).fill(-1); this.lum = new Float32Array(cap); this.root = new Float32Array(cap * 4); this.bald = new Uint8Array(cap); this.wear = new Float32Array(cap * 4).fill(-8); this.ni = m.index.length; this.index = new Uint32Array(this.ni + EXTRA * 6); this.index.set(m.index);
     const c = hex(doc.colors.skin); for (let i = 0; i < n; i++) { this.color.set(c, i * 3); this.tri.push([]); } for (let t = 0; t < this.ni; t++) this.tri[this.index[t]].push((t / 3) | 0); for (let i = 0; i < n; i++) this.put(i);
-    if (doc.cloth.on) this.dress(); if (doc.face.on) this.lips();
+    if (doc.face.on) this.calm(Math.round(4 + 60 * Math.pow(1 - (doc.body.tone ?? 0.6), 1.5))); if (doc.cloth.on) this.dress();
     for (const s of doc.strokes) this.apply(s, 0, s.stamps.length, true); if (doc.strokes.some((s) => s.tool !== 'all')) normals(this.pos, this.index.subarray(0, this.ni) as any, this.normal);
   }
+  /** Разглаживает тело под кожей, не трогая лицо и кисти: жир и фасции в жизни делают то же самое. */
+  /** Плотная ткань не повторяет каждую мышцу: под курткой и штанами форма натянута ровнее, а края вещей идут без зубцов. */
+  drape() {
+    const n = this.n, P = this.pos, W = this.wear, I = this.index, at = new Uint32Array(n + 1), near = new Uint32Array(this.ni); for (let t = 0; t < this.ni; t++) at[I[t] + 1]++; for (let i = 0; i < n; i++) at[i + 1] += at[i]; const put = at.slice(0, n); for (let t = 0; t < this.ni; t += 3) for (let e = 0; e < 3; e++) near[put[I[t + e]]++] = I[t + (e + 1) % 3];
+    /** Каждая точка из списка сдвигается к среднему своих соседей. */
+    const even = (src: Float32Array, c: number, times: number, k: number, list: Uint32Array, by?: Float32Array) => { const out = new Float32Array(list.length * c); for (let q = 0; q < times; q++) { for (let j = 0, o = 0; j < list.length; j++) { const i = list[j], a = at[i], b = at[i + 1]; for (let x = 0; x < c; x++) { let m = 0; for (let e = a; e < b; e++) m += src[near[e] * c + x]; out[o++] = b > a ? m / (b - a) : src[i * c + x]; } } for (let j = 0, o = 0; j < list.length; j++) { const i = list[j], w = by ? k * by[i] : k; for (let x = 0; x < c; x++, o++) src[i * c + x] += (out[o] - src[i * c + x]) * w; } } };
+    const all = new Uint32Array(n); for (let i = 0; i < n; i++) all[i] = i; even(W, 4, 5, 0.7, all); even(this.suit, 1, 4, 0.7, all); if (!worn(this.doc)) return;
+    const loose = new Float32Array(n), R = this.rs; for (let i = 0; i < n; i++) { const g = R[this.bone[i]].tag; loose[i] = g === 'hand' || g === 'finger' || g === 'tip' || g === 'head' || g === 'foot' ? 0 : Math.max((g === 'uarm' || g === 'farm' ? 0.3 : 1) * clamp(W[i * 4] / 3), 0.3 * clamp(W[i * 4 + 1] / 3)); }
+    const some = all.filter((i) => loose[i] > 0); even(loose, 1, 24, 0.7, some); const p0 = P.slice(0, n * 3); even(P, 3, 92, 0.88, some, loose);
+    // сглаживание чуть съедает объём: возвращаем его вдоль нормали
+    const S = new Float32Array(n); for (const i of some) { const m = this.nrm(i); S[i] = (p0[i * 3] - P[i * 3]) * m[0] + (p0[i * 3 + 1] - P[i * 3 + 1]) * m[1] + (p0[i * 3 + 2] - P[i * 3 + 2]) * m[2]; } even(S, 1, 66, 0.95, some);
+    for (const i of some) { const m = this.nrm(i), k = (S[i] * 0.9 + 0.003) * loose[i]; for (let x = 0; x < 3; x++) P[i * 3 + x] += m[x] * k; }
+    const N = new Float32Array(n * 3); for (let t = 0; t < this.ni; t += 3) { const a = I[t], b = I[t + 1], c = I[t + 2], f = cross(sub(this.at(b), this.at(a)), sub(this.at(c), this.at(a))); for (const v of [a, b, c]) for (let x = 0; x < 3; x++) N[v * 3 + x] += f[x]; }
+    let s = 0; for (let i = 0; i < n * 3; i++) s += N[i] * this.normal[i]; s = Math.sign(s) || 1; for (let i = 0; i < n; i++) if (loose[i]) { const f = norm([N[i * 3], N[i * 3 + 1], N[i * 3 + 2]]), o = this.nrm(i); this.normal.set(norm([o[0] * (1 - loose[i]) + f[0] * s * loose[i], o[1] * (1 - loose[i]) + f[1] * s * loose[i], o[2] * (1 - loose[i]) + f[2] * s * loose[i]]), i * 3); } this.regrid();
+  }
+  private calm(times: number) {
+    const n = this.n, p = this.pos, keep = new Float32Array(n).fill(1), acc = new Float32Array(n * 3), cnt = new Uint16Array(n); for (const R of this.rs) { const r = R.tag === 'head' ? 0.15 * scaleOf(R) : ['hand', 'finger', 'tip', 'toe', 'foot'].includes(R.tag) ? 0.03 * R.k : 0; if (r) for (let k = 0; k <= 2; k++) for (const i of this.query(lerp(R.a, R.b, k / 2), r)) keep[i] = Math.min(keep[i], R.tag === 'head' ? (this.pos[i * 3 + 1] > R.a[1] - 0.02 ? 0 : 0.5) : 0.25); }
+    for (let q = 0; q < times; q++) { acc.fill(0); cnt.fill(0); for (let t = 0; t < this.ni; t += 3) for (let e = 0; e < 3; e++) { const a = this.index[t + e], b = this.index[t + (e + 1) % 3]; acc[a * 3] += p[b * 3]; acc[a * 3 + 1] += p[b * 3 + 1]; acc[a * 3 + 2] += p[b * 3 + 2]; cnt[a]++; } for (let i = 0; i < n; i++) if (keep[i] > 0 && cnt[i]) for (let e = 0; e < 3; e++) p[i * 3 + e] += (acc[i * 3 + e] / cnt[i] - p[i * 3 + e]) * 0.55 * keep[i]; }
+    this.regrid();
+  }
+  regrid() { this.grid.clear(); for (let i = 0; i < this.n; i++) this.put(i); normals(this.pos, this.index.subarray(0, this.ni) as any, this.normal); }
   /** Базовый костюм повторяет тело. */
-  private dress() {
-    const { sleeve, leg } = this.doc.cloth, up = (R: Rest, t: number, to: number) => clamp((to - t) * R.len / 0.012, -8, 8);
+  private dress() { this.bone = new Uint16Array(this.mask.length);
+    const clad = !!worn(this.doc), { sleeve } = this.doc.cloth, leg = clad && outfit(this.doc).pants ? 1.02 : this.doc.cloth.leg, up = (R: Rest, t: number, to: number) => clamp((to - t) * R.len / 0.012, -8, 8);
     const necks = this.rs.filter((r) => r.tag === 'neck'), collar = (p: V3) => { let m = 8; for (const N of necks) { const q = sub(p, N.a), y = dot(q, N.Y), w = len(sub(q, [N.Y[0] * y, N.Y[1] * y, N.Y[2] * y])); m = Math.min(m, (w - 0.074 * N.k - Math.max(0, y) * 0.9 + Math.max(0, -y) * 1.1) / 0.012); } return m; };
     for (let i = 0; i < this.n; i++) {
-      const p = this.at(i), R = this.rs[nearest(this.rs, p)], q = toLocal(R, p), t = q[1], g = R.tag;
-      this.suit[i] = g === 'pelvis' || g === 'spine' ? 8 : g === 'chest' || g === 'neck' ? collar(p) : g === 'clav' ? Math.min(collar(p), up(R, t, 0.55 + sleeve * 6)) : g === 'uarm' ? (Math.abs(p[0] - R.a[0]) > 0 && (p[0] - R.a[0]) * R.side < -0.03 * R.k ? 8 : up(R, t, sleeve * 2.05 - 0.1)) : g === 'farm' ? up(R, t, sleeve * 2.05 - 1.1) : g === 'thigh' ? up(R, t, leg * 2) : g === 'shin' ? up(R, t, leg * 2 - 1.02) : -8;
+      const p = this.at(i), b = nearest(this.rs, p), R = this.rs[b], q = toLocal(R, p), t = q[1], g = R.tag; if (this.bone.length) this.bone[i] = b; layers(this.doc, this, i, R, p);
+      this.suit[i] = g === 'pelvis' || g === 'spine' ? 8 : g === 'chest' || g === 'neck' ? collar(p) : g === 'clav' ? Math.min(collar(p), up(R, t, 0.55 + sleeve * 6)) : g === 'uarm' ? Math.max(up(R, t, sleeve * 2.05 - 0.1), clamp(inner(R, p) / 0.012, -8, 8)) : g === 'farm' ? up(R, t, sleeve * 2.05 - 1.1) : g === 'thigh' ? up(R, t, leg * 2) : g === 'shin' ? up(R, t, leg * 2 - 1.02) : -8;
     }
   }
-  private lips() { for (const R of this.rs) if (R.tag === 'head') { const f = scaleOf(R), l = 0.5 + this.doc.face.lips; for (const i of this.query(toWorld(R, [0, 0.048 / 0.21, 0.085 * f]), 0.032 * f)) { const q = toLocal(R, this.at(i)), x = q[0] / f, y = q[1] * 0.21, e = (x / 0.0245) ** 2 + ((y - 0.048) / (0.0085 * l * Math.sqrt(Math.max(0.05, 1 - (x / 0.026) ** 2)))) ** 2, k = smooth(1.15, 0.7, e), c = i * 3; this.color[c] *= 1 - 0.16 * k; this.color[c + 1] *= 1 - 0.5 * k; this.color[c + 2] *= 1 - 0.42 * k; } } }
   private put(i: number) { const k = key(this.pos[i * 3], this.pos[i * 3 + 1], this.pos[i * 3 + 2]), a = this.grid.get(k); a ? a.push(i) : this.grid.set(k, [i]); }
   private move(i: number, x: number, y: number, z: number) {
     const p = this.pos, j = i * 3, k = key(p[j], p[j + 1], p[j + 2]); if (k !== key(x, y, z)) { const a = this.grid.get(k)!, q = a.indexOf(i); a[q] = a[a.length - 1]; a.pop(); p[j] = x; p[j + 1] = y; p[j + 2] = z; this.put(i); } else { p[j] = x; p[j + 1] = y; p[j + 2] = z; }
@@ -91,7 +117,7 @@ export class Skin {
   }
   private split(a: number, b: number): number {
     const i = this.n++, A = this.at(a), B = this.at(b), na = this.nrm(a), nb = this.nrm(b), m = lerp(A, B, 0.5), pa = add(m, na, -dot(sub(m, A), na)), pb = add(m, nb, -dot(sub(m, B), nb)), q = lerp(m, lerp(pa, pb, 0.5), 0.7), n = norm(add(na, nb));
-    this.pos.set(q, i * 3); this.normal.set(n, i * 3); for (let e = 0; e < 3; e++) this.color[i * 3 + e] = (this.color[a * 3 + e] + this.color[b * 3 + e]) / 2; for (let e = 0; e < 4; e++) this.root[i * 4 + e] = (this.root[a * 4 + e] + this.root[b * 4 + e]) / 2; for (const x of [this.ao, this.mask, this.suit, this.lum]) x[i] = (x[a] + x[b]) / 2; this.tri.push([]); this.put(i); return i;
+    this.pos.set(q, i * 3); this.normal.set(n, i * 3); for (let e = 0; e < 3; e++) this.color[i * 3 + e] = (this.color[a * 3 + e] + this.color[b * 3 + e]) / 2; for (let e = 0; e < 4; e++) this.root[i * 4 + e] = (this.root[a * 4 + e] + this.root[b * 4 + e]) / 2; for (let e = 0; e < 4; e++) this.wear[i * 4 + e] = (this.wear[a * 4 + e] + this.wear[b * 4 + e]) / 2; for (const x of [this.ao, this.mask, this.suit, this.lum]) x[i] = (x[a] + x[b]) / 2; this.tri.push([]); this.put(i); return i;
   }
   query(c: V3, r: number): number[] {
     const out: number[] = [], p = this.pos, f = (v: number) => Math.floor(v / CELL);

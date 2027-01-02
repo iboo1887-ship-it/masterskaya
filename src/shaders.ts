@@ -7,7 +7,7 @@ vec2 cell(vec3 p){ vec3 i=floor(p),f=fract(p); float a=9.,b=9.; for(int x=-1;x<=
 const BUMP = `#include <normal_fragment_maps>
 { vec3 sx=dFdx(-vViewPosition), sy=dFdy(-vViewPosition); vec3 r1=cross(sy,normal), r2=cross(normal,sx); float dt=dot(sx,r1); vec3 g=sign(dt)*(dFdx(gH)*r1+dFdy(gH)*r2); normal=normalize(abs(dt)*normal-g); }`;
 type U = Record<string, { value: any }>;
-const patch = (m: THREE.Material, u: U, vh: string, vb: string, fh: string, fc: string, extra: [string, string][] = []) => { m.onBeforeCompile = (s) => {
+export const patch = (m: THREE.Material, u: U, vh: string, vb: string, fh: string, fc: string, extra: [string, string][] = []) => { m.onBeforeCompile = (s) => {
   Object.assign(s.uniforms, u); s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\n' + vh).replace('#include <begin_vertex>', '#include <begin_vertex>\n' + vb);
   s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\n' + NOISE + '\nfloat gH;\n' + fh).replace('#include <color_fragment>', '#include <color_fragment>\n' + fc).replace('#include <normal_fragment_maps>', BUMP); for (const [a, b] of extra) s.fragmentShader = s.fragmentShader.replace(a, b);
 }; m.customProgramCacheKey = () => vh + fc.length + fc.slice(0, 60); return m; };
@@ -48,7 +48,7 @@ export const ghostMat = () => new THREE.ShaderMaterial({ uniforms: skinU, transp
 export const hairU: U = { u_fall: { value: 0.5 }, u_shine: { value: 0.6 }, u_c: { value: [0, 1, 2, 3].map(() => new THREE.Vector3(0, -9, 0)) }, u_r: { value: [0, 1, 2, 3].map(() => new THREE.Vector3(0.01, 0.01, 0.01)) }, u_key: { value: new THREE.Vector3(0.38, 0.72, 0.58) }, u_rim: { value: new THREE.Vector3(-0.6, 0.45, -0.66) } };
 export const hairMat = () => new THREE.ShaderMaterial({ uniforms: hairU, side: THREE.DoubleSide, vertexShader: `
   attribute vec3 iP,iN,iD,iK; attribute vec4 iQ; uniform float u_fall; uniform vec3 u_c[4],u_r[4]; varying vec3 vT,vW,vK,vN; varying float vt,vs;
-  void main(){ float t=position.y, L=iQ.x, w=iQ.y, cu=iQ.z, sd=iQ.w; vec3 d=normalize(iD+iN*.12), p=iP-iN*.0012, tn=d; float st=L/8.; float n=t*8.;
+  void main(){ float t=position.y, L=iQ.x, w=iQ.y, cu=abs(iQ.z), sd=iQ.w; vec3 d=normalize(iD+iN*.12), p=iP-iN*.0012, tn=d; float st=L/8.; float n=t*8.;
     vec3 a=normalize(cross(d,abs(d.y)<.9?vec3(0.,1.,0.):vec3(1.,0.,0.))), b=cross(d,a); float ph=floor(sd*7.)*.9+sd*.7;
     for(int i=0;i<8;i++){ float k=float(i); if(k>=n) break; float f=min(1.,n-k); float grav=u_fall*clamp(L*7.,.04,1.); d=normalize(mix(d,vec3(0.,-1.,0.),grav*(.2+.09*k))); p+=d*st*f;
       for(int q=0;q<4;q++){ vec3 e=(p-u_c[q])/(u_r[q]+.003+.006*sd); float m=length(e); if(m<1.){ vec3 np=u_c[q]+e/max(m,.05)*(u_r[q]+.003+.006*sd); d=normalize(d+(np-p)/st*.5); p=np; } } }

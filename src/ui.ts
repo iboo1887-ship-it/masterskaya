@@ -1,6 +1,6 @@
 type Kid = Node | string | null | false | undefined;
 export function h<K extends keyof HTMLElementTagNameMap>(tag: K, props: Record<string, any> = {}, ...kids: Kid[]): HTMLElementTagNameMap[K] {
-  const e = document.createElement(tag); for (const k in props) { if (k.startsWith('on')) e.addEventListener(k.slice(2), props[k]); else if (k === 'class') e.className = props[k]; else if (k in e) (e as any)[k] = props[k]; else e.setAttribute(k, props[k]); } e.append(...(kids.filter(Boolean) as (Node | string)[])); return e;
+  const e = document.createElement(tag); for (const k in props) { if (k.startsWith('on')) e.addEventListener(k.slice(2), props[k]); else if (k === 'class') e.className = props[k]; else if (k in e && k !== 'style') (e as any)[k] = props[k]; else e.setAttribute(k, props[k]); } e.append(...(kids.filter(Boolean) as (Node | string)[])); return e;
 }
 let n = 0;
 export type Fmt = 'cm' | 'mm' | '%' | 'x' | '';
